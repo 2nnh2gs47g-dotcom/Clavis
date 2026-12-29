@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+databases:
+  - name: clavis-db
+    databaseName: clavis
+    region: virginia
+    plan: 0.1c-256mb
+
+services:
+  - type: web
+    name: clavis
+    runtime: node
+    region: virginia
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    domains:
+      - clavis.patnaiq.com
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clavis-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CLAVIS_ENCRYPTION_KEY
+        generateValue: true
+      - key: QBO_CLIENT_ID
+        sync: false
+      - key: QBO_CLIENT_SECRET
+        sync: false
+      - key: QBO_REDIRECT_URI
+        sync: false
+      - key: QBO_ENV
+        value: sandbox
+      - key: SFDC_CLIENT_ID
+        sync: false
+      - key: SFDC_CLIENT_SECRET
+        sync: false
+      - key: SFDC_REDIRECT_URI
+        sync: false
