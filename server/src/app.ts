@@ -5,7 +5,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, qboConfigured, sfdcConfigured } from "./config.js";
-import { CATALOG_FUNCTIONS, CATALOG_INDUSTRIES, WORKFLOW_CATALOG } from "./library/catalog.js";
+import { CATALOG_FUNCTIONS, CATALOG_INDUSTRIES, CONNECTOR_NAMES, WORKFLOW_CATALOG } from "./library/catalog.js";
+import { getRunnableDefinition } from "./library/engine.js";
+import {
+  generateAndDeliverBrief,
+  getBriefSettings,
+  listBriefs,
+  updateBriefSettings,
+} from "./briefs/service.js";
+import { billingOverview, createCheckout, createPortal, handleStripeWebhook } from "./billing/service.js";
 import {
   exchangeQboCode,
   exchangeSfdcCode,
@@ -15,6 +23,7 @@ import {
 import {
   attachDemoConnections,
   audit,
+  connectedProviders,
   createSession,
   dashboardMetrics,
   decideApproval,
@@ -26,6 +35,7 @@ import {
   listFindings,
   listRuns,
   loadAuthUser,
+  missingConnectors,
   runWorkflows,
   saveOauthConnection,
   signin,
@@ -65,6 +75,19 @@ function webDist(): string {
 export async function buildApp() {
   const app = Fastify({ logger: false });
   await app.register(cookie, { secret: config.sessionSecret });
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
+    const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body || ""));
+    (req as { rawBody?: Buffer }).rawBody = buf;
+    if (!buf.length) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(buf.toString("utf8")));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
 
   app.decorateRequest("authUser", null);
   app.addHook("preHandler", async (req) => {
@@ -292,7 +315,8 @@ export async function buildApp() {
   });
 
   app.get("/api/library", async (req) => {
-    requireUser(req);
+    const user = requireUser(req);
+    const connected = await connectedProviders(user.tenant_id);
     const q = ((req.query as { q?: string; industry?: string; status?: string }).q || "").toLowerCase();
     const industry = (req.query as { industry?: string }).industry || "";
     const status = (req.query as { status?: string }).status || "";
@@ -301,12 +325,55 @@ export async function buildApp() {
       if (status && item.status !== status) return false;
       if (!q) return true;
       return `${item.name} ${item.summary} ${item.industry} ${item.function}`.toLowerCase().includes(q);
+    }).map((item) => {
+      const missing = missingConnectors(item.required_connectors, connected);
+      const runnable = item.status === "RUNNABLE" && missing.length === 0;
+      const availability_label = runnable
+        ? "Runnable"
+        : item.status === "NEEDS_CONNECTOR"
+          ? item.connector_label
+          : `Needs ${missing.map((c) => CONNECTOR_NAMES[c]).join(" + ")}`;
+      return {
+        ...item,
+        runnable,
+        availability: runnable ? "runnable" : "needs_connector",
+        availability_label,
+        missing_connectors: missing,
+        definition: runnable
+          ? {
+              inputs: getRunnableDefinition(item.id)?.inputs,
+              citation_rule: item.citation_rule,
+            }
+          : null,
+      };
     });
     return {
       total: WORKFLOW_CATALOG.length,
+      runnable: WORKFLOW_CATALOG.filter((item) => item.status === "RUNNABLE").length,
+      needs_connector: WORKFLOW_CATALOG.filter((item) => item.status === "NEEDS_CONNECTOR").length,
       industries: CATALOG_INDUSTRIES,
       functions: CATALOG_FUNCTIONS,
       items,
+    };
+  });
+
+  app.get("/api/library/:id", async (req) => {
+    const user = requireUser(req);
+    const id = (req.params as { id: string }).id;
+    const item = WORKFLOW_CATALOG.find((w) => w.id === id);
+    if (!item) throw new HttpError(404, "Unknown workflow");
+    const connected = await connectedProviders(user.tenant_id);
+    const missing = missingConnectors(item.required_connectors, connected);
+    const runnable = item.status === "RUNNABLE" && missing.length === 0;
+    return {
+      item: {
+        ...item,
+        runnable,
+        availability: runnable ? "runnable" : "needs_connector",
+        availability_label: runnable ? "Runnable" : item.connector_label,
+        missing_connectors: missing,
+      },
+      definition: getRunnableDefinition(id) || null,
     };
   });
 
@@ -333,6 +400,50 @@ export async function buildApp() {
     const user = requireUser(req);
     const id = (req.params as { id: string }).id;
     return { item: await executeApproval(user, id) };
+  });
+
+  app.get("/api/briefs/settings", async (req) => {
+    const user = requireUser(req);
+    return getBriefSettings(user);
+  });
+
+  app.post("/api/briefs/settings", async (req) => {
+    const user = requireUser(req);
+    return updateBriefSettings(user, (req.body || {}) as Parameters<typeof updateBriefSettings>[1]);
+  });
+
+  app.get("/api/briefs", async (req) => {
+    const user = requireUser(req);
+    return listBriefs(user.tenant_id);
+  });
+
+  app.post("/api/briefs/test", async (req) => {
+    const user = requireUser(req);
+    return generateAndDeliverBrief(user, "test");
+  });
+
+  app.get("/api/billing", async (req) => {
+    const user = requireUser(req);
+    return billingOverview(user);
+  });
+
+  app.post("/api/billing/checkout", async (req) => {
+    const user = requireUser(req);
+    const planId = ((req.body as { plan_id?: string })?.plan_id || "").trim();
+    const origin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    return createCheckout(user, planId, origin);
+  });
+
+  app.post("/api/billing/portal", async (req) => {
+    const user = requireUser(req);
+    const origin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    return createPortal(user, origin);
+  });
+
+  app.post("/api/billing/webhook", async (req) => {
+    const raw = (req as { rawBody?: Buffer }).rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    const signature = req.headers["stripe-signature"];
+    return handleStripeWebhook(raw, typeof signature === "string" ? signature : undefined);
   });
 
   app.get("/api/audit", async (req) => {

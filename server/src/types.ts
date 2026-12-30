@@ -83,6 +83,9 @@ export interface Opportunity {
   stage: string;
   close_date: string;
   type: "renewal" | "new" | "expansion";
+  discount_percent?: number | null;
+  last_activity_date?: string | null;
+  previous_stage?: string | null;
 }
 
 export interface CaseRecord {
@@ -98,6 +101,52 @@ export interface AccountRecord {
   name: string;
 }
 
+export interface Payment {
+  id: string;
+  customer: string;
+  amount: number;
+  unapplied: number;
+  txn_date: string;
+}
+
+export interface CreditMemo {
+  id: string;
+  customer: string;
+  amount: number;
+  originating_invoice_id: string | null;
+  txn_date: string;
+}
+
+export interface CrmUser {
+  id: string;
+  display_name: string;
+  active: boolean;
+  last_login: string | null;
+  profile: string;
+}
+
+export interface ContactRecord {
+  id: string;
+  account: string;
+  display_name: string;
+  title: string;
+  active: boolean;
+}
+
+export interface VendorRecord {
+  id: string;
+  name: string;
+  bank_detail_changed_at: string | null;
+}
+
+export interface CustomerRecord {
+  id: string;
+  name: string;
+  credit_hold: boolean;
+  tax_exempt: boolean;
+  region: string;
+}
+
 export interface ConnectorSnapshot {
   as_of: string;
   invoices: Invoice[];
@@ -105,6 +154,12 @@ export interface ConnectorSnapshot {
   opportunities: Opportunity[];
   cases: CaseRecord[];
   accounts: AccountRecord[];
+  payments: Payment[];
+  credit_memos: CreditMemo[];
+  crm_users: CrmUser[];
+  contacts: ContactRecord[];
+  vendors: VendorRecord[];
+  customers: CustomerRecord[];
 }
 
 export interface FindingDraft {
@@ -117,12 +172,32 @@ export interface FindingDraft {
   details: Record<string, unknown>;
 }
 
+export type ApprovalKind =
+  | "invoice_draft"
+  | "vendor_bill_hold"
+  | "collection_draft"
+  | "follow_up_draft"
+  | "review_hold";
+
 export interface ApprovalDraft {
   workflow_key: string;
-  kind: "invoice_draft" | "vendor_bill_hold";
+  kind: ApprovalKind;
   title: string;
   amount: number;
   required_role: Role;
   source_record_ids: string[];
   payload: Record<string, unknown>;
 }
+
+export type ConnectorId =
+  | "quickbooks"
+  | "salesforce"
+  | "epicor"
+  | "toast"
+  | "paycom"
+  | "adp"
+  | "qbe"
+  | "identity"
+  | "email";
+
+export type CatalogStatus = "RUNNABLE" | "NEEDS_CONNECTOR";

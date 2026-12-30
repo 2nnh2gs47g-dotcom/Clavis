@@ -35,6 +35,9 @@ export function demoSnapshot(asOf = DEMO_AS_OF): ConnectorSnapshot {
         stage: "Negotiation",
         close_date: "2027-01-11",
         type: "renewal",
+        discount_percent: 8,
+        last_activity_date: "2026-12-20",
+        previous_stage: "Qualification",
       },
       {
         id: "SFDC-OPP-SSL-215",
@@ -80,6 +83,21 @@ export function demoSnapshot(asOf = DEMO_AS_OF): ConnectorSnapshot {
         stage: "Proposal",
         close_date: "2027-02-26",
         type: "new",
+        discount_percent: 18,
+        last_activity_date: "2026-11-20",
+        previous_stage: "Discovery",
+      },
+      {
+        id: "SFDC-OPP-PGC-050",
+        account: "Pioneer Grain Cooperative",
+        name: "Pioneer Grain Cooperative retrofit",
+        amount: 50000,
+        stage: "Closed Won",
+        close_date: "2026-12-12",
+        type: "new",
+        discount_percent: 0,
+        last_activity_date: "2026-12-12",
+        previous_stage: "Negotiation",
       },
       {
         id: "SFDC-OPP-PGC-310",
@@ -185,6 +203,15 @@ export function demoSnapshot(asOf = DEMO_AS_OF): ConnectorSnapshot {
         txn_date: "2026-12-19",
         status: "open",
       },
+      {
+        id: "QBO-INV-PGC-4100",
+        customer: "Pioneer Grain Cooperative",
+        amount: 50000,
+        balance: 0,
+        due_date: "2027-01-11",
+        txn_date: "2026-12-13",
+        status: "paid",
+      },
     ],
     bills: [
       {
@@ -244,6 +271,119 @@ export function demoSnapshot(asOf = DEMO_AS_OF): ConnectorSnapshot {
         status: "open",
       },
     ],
+    payments: [
+      {
+        id: "QBO-PMT-UNAPP-17",
+        customer: "Lakeshore Packaging",
+        amount: 4200,
+        unapplied: 4200,
+        txn_date: "2026-12-02",
+      },
+      {
+        id: "QBO-PMT-UNAPP-18",
+        customer: "Redcedar Hospitality Group",
+        amount: 1750,
+        unapplied: 900,
+        txn_date: "2026-12-18",
+      },
+    ],
+    credit_memos: [
+      {
+        id: "QBO-CM-ORPHAN-9",
+        customer: "Atlas Municipal Supply",
+        amount: 640,
+        originating_invoice_id: null,
+        txn_date: "2026-12-08",
+      },
+      {
+        id: "QBO-CM-LINKED-4",
+        customer: "Lakeshore Packaging",
+        amount: 250,
+        originating_invoice_id: "QBO-INV-LSP-3001",
+        txn_date: "2026-12-15",
+      },
+    ],
+    crm_users: [
+      {
+        id: "SFDC-USER-ACTIVE-1",
+        display_name: "Workspace Operator",
+        active: true,
+        last_login: "2026-12-23",
+        profile: "Standard User",
+      },
+      {
+        id: "SFDC-USER-OFFBOARD-7",
+        display_name: "Former Account Owner",
+        active: false,
+        last_login: "2026-10-02",
+        profile: "Sales User",
+      },
+    ],
+    contacts: [
+      {
+        id: "SFDC-CON-MPT-1",
+        account: "Midwest Precision Tooling",
+        display_name: "Account Champion",
+        title: "VP Operations",
+        active: false,
+      },
+      {
+        id: "SFDC-CON-SSL-1",
+        account: "Sunbelt Senior Living",
+        display_name: "Billing Contact",
+        title: "Controller",
+        active: true,
+      },
+    ],
+    vendors: [
+      {
+        id: "QBO-VEND-APX",
+        name: "Apex Industrial Hosting",
+        bank_detail_changed_at: "2026-12-21",
+      },
+      {
+        id: "QBO-VEND-MCA",
+        name: "Meridian Compliance Advisors",
+        bank_detail_changed_at: null,
+      },
+    ],
+    customers: [
+      {
+        id: "QBO-CUST-MPT",
+        name: "Midwest Precision Tooling",
+        credit_hold: false,
+        tax_exempt: false,
+        region: "US-MW",
+      },
+      {
+        id: "QBO-CUST-HOLD-1",
+        name: "Summit Commercial HVAC",
+        credit_hold: true,
+        tax_exempt: false,
+        region: "US-SE",
+      },
+      {
+        id: "QBO-CUST-TAX-1",
+        name: "Atlas Municipal Supply",
+        credit_hold: false,
+        tax_exempt: true,
+        region: "US-W",
+      },
+    ],
+  };
+}
+
+export function emptySnapshotExtras(): Pick<
+  ConnectorSnapshot,
+  "payments" | "credit_memos" | "crm_users" | "contacts" | "vendors" | "customers"
+> {
+  return {
+    payments: [],
+    credit_memos: [],
+    crm_users: [],
+    contacts: [],
+    vendors: [],
+    customers: [],
   };
 }
 

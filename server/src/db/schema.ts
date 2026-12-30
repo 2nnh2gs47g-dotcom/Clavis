@@ -120,6 +120,69 @@ CREATE INDEX IF NOT EXISTS idx_approvals_tenant ON approval_items (tenant_id);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_events (tenant_id, created_at);
 `;
 
+export const PHASE2_SQL = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS brief_schedules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  weekday INTEGER NOT NULL DEFAULT 1,
+  hour INTEGER NOT NULL DEFAULT 8,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  email_enabled INTEGER NOT NULL DEFAULT 1,
+  slack_enabled INTEGER NOT NULL DEFAULT 1,
+  email_to TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS briefs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  summary_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS brief_deliveries (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  brief_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_secrets (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  value_enc TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tenant_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS billing_accounts (
+  tenant_id TEXT PRIMARY KEY,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT,
+  plan_id TEXT,
+  status TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_briefs_tenant ON briefs (tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_brief_deliveries_tenant ON brief_deliveries (tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workspace_secrets_tenant ON workspace_secrets (tenant_id);
+`;
+
 export const AUDIT_APPEND_ONLY_SQLITE = `
 CREATE TRIGGER IF NOT EXISTS audit_events_no_update
 BEFORE UPDATE ON audit_events

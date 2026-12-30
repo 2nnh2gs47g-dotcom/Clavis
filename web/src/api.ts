@@ -50,6 +50,15 @@ export const api = {
     request(`/api/approvals/${id}/reject`, { method: "POST", body: JSON.stringify({ note }) }),
   execute: (id: string) => request(`/api/approvals/${id}/execute`, { method: "POST" }),
   audit: (action?: string) => request<{ events: any[] }>(`/api/audit${action ? `?action=${encodeURIComponent(action)}` : ""}`),
+  briefSettings: () => request<any>("/api/briefs/settings"),
+  saveBriefSettings: (body: Record<string, unknown>) =>
+    request<any>("/api/briefs/settings", { method: "POST", body: JSON.stringify(body) }),
+  briefs: () => request<{ briefs: any[]; deliveries: any[] }>("/api/briefs"),
+  sendTestBrief: () => request<any>("/api/briefs/test", { method: "POST" }),
+  billing: () => request<any>("/api/billing"),
+  checkout: (plan_id: string) =>
+    request<{ url: string | null }>("/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan_id }) }),
+  portal: () => request<{ url: string }>("/api/billing/portal", { method: "POST" }),
 };
 
 export function money(n: number): string {
