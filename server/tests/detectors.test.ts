@@ -89,8 +89,10 @@ describe("Phase 1 detectors", () => {
     expect(detectClosedWonInvoiceGap(copy).findings).toHaveLength(0);
   });
 
-  it("catalog contains exactly 377 workflows with 5 LIVE", () => {
+  it("catalog contains exactly 377 workflows with the original five still runnable", () => {
     expect(WORKFLOW_CATALOG).toHaveLength(377);
-    expect(WORKFLOW_CATALOG.filter((w) => w.status === "LIVE")).toHaveLength(5);
+    expect(WORKFLOW_CATALOG.filter((w) => w.id.startsWith("uc") && w.status === "RUNNABLE")).toHaveLength(5);
+    expect(WORKFLOW_CATALOG.filter((w) => w.status === "RUNNABLE").length).toBeGreaterThan(5);
+    expect(WORKFLOW_CATALOG.filter((w) => w.status === "NEEDS_CONNECTOR").length).toBeGreaterThan(0);
   });
 });

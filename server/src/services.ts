@@ -1,8 +1,11 @@
 import { getDb } from "./db/client.js";
 import { decryptSecret, encryptSecret, hashPassword, newId, nowIso, verifyPassword } from "./crypto.js";
 import { config } from "./config.js";
-import { DEMO_COMPANY, DEMO_PASSWORD, DEMO_USERS, demoSnapshot } from "./seed/demoData.js";
-import { LIVE_WORKFLOWS, runDetector } from "./workflows/detectors.js";
+import { DEMO_COMPANY, DEMO_PASSWORD, DEMO_USERS, demoSnapshot, emptySnapshotExtras } from "./seed/demoData.js";
+import { LIVE_WORKFLOWS } from "./workflows/detectors.js";
+import { catalogById, needsConnectorLabel, WORKFLOW_CATALOG } from "./library/catalog.js";
+import { runRunnableWorkflow } from "./library/engine.js";
+import type { ConnectorId } from "./types.js";
 import {
   fetchQboInvoicesAndBills,
   fetchSfdcOpportunitiesAndCases,
@@ -227,12 +230,23 @@ export async function switchDemoRole(actor: AuthUser, role: Role, currentSession
 
 async function seedTenantWorkflows(tenantId: string): Promise<void> {
   const created = nowIso();
-  for (const wf of LIVE_WORKFLOWS) {
+  for (const wf of WORKFLOW_CATALOG.filter((item) => item.status === "RUNNABLE")) {
     await getDb().run(
       `INSERT INTO workflows (id, tenant_id, key, name, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      [newId("wf"), tenantId, wf.key, wf.name, "LIVE", created],
+      [newId("wf"), tenantId, wf.id, wf.name, "RUNNABLE", created],
     );
   }
+  await ensureBriefSchedule(tenantId);
+}
+
+export async function ensureBriefSchedule(tenantId: string): Promise<void> {
+  const existing = await getDb().get(`SELECT id FROM brief_schedules WHERE tenant_id = ?`, [tenantId]);
+  if (existing) return;
+  await getDb().run(
+    `INSERT INTO brief_schedules (id, tenant_id, enabled, weekday, hour, timezone, email_enabled, slack_enabled, email_to, updated_at)
+     VALUES (?, ?, 1, 1, 8, 'UTC', 1, 1, NULL, ?)`,
+    [newId("sch"), tenantId, nowIso()],
+  );
 }
 
 export async function attachDemoConnections(tenantId: string): Promise<void> {
@@ -344,6 +358,7 @@ export async function loadSnapshot(actor: AuthUser): Promise<ConnectorSnapshot> 
     opportunities: [],
     cases: [],
     accounts: [],
+    ...emptySnapshotExtras(),
   };
 
   if (!qbo || qbo.mode === "sandbox_demo") {
@@ -453,13 +468,36 @@ function mapSfdcCases(payload: unknown): ConnectorSnapshot["cases"] {
   });
 }
 
+export async function connectedProviders(tenantId: string): Promise<Set<string>> {
+  const rows = await listConnections(tenantId);
+  return new Set(rows.filter((r) => r.status === "connected").map((r) => r.provider));
+}
+
+export function missingConnectors(required: ConnectorId[], connected: Set<string>): ConnectorId[] {
+  return required.filter((c) => {
+    if (c === "quickbooks" || c === "salesforce") return !connected.has(c);
+    return true;
+  });
+}
+
 export async function runWorkflows(actor: AuthUser, keys: string[]) {
   if (actor.role === "Viewer") throw new HttpError(403, "Viewers cannot run workflows");
   const snapshot = await loadSnapshot(actor);
+  const connected = await connectedProviders(actor.tenant_id);
   const runs = [];
   for (const key of keys) {
-    const wf = LIVE_WORKFLOWS.find((w) => w.key === key);
-    if (!wf) throw new HttpError(404, `Unknown workflow ${key}`);
+    const item = catalogById(key);
+    const live = LIVE_WORKFLOWS.find((w) => w.key === key);
+    if (!item && !live) throw new HttpError(404, `Unknown workflow ${key}`);
+    if (item?.status === "NEEDS_CONNECTOR") {
+      throw new HttpError(409, `${item.name} is not runnable. ${needsConnectorLabel(item.required_connectors)}.`);
+    }
+    const required = item?.required_connectors || [];
+    const missing = missingConnectors(required, connected);
+    if (missing.length) {
+      throw new HttpError(409, `${item?.name || key} needs ${needsConnectorLabel(missing).replace(/^Needs /, "")} connected.`);
+    }
+    const name = item?.name || live!.name;
     const runId = newId("run");
     const created = nowIso();
     await getDb().run(
@@ -467,7 +505,7 @@ export async function runWorkflows(actor: AuthUser, keys: string[]) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [runId, actor.tenant_id, key, "running", actor.id, null, created, null],
     );
-    const result = runDetector(key, snapshot);
+    const result = runRunnableWorkflow(key, snapshot);
     for (const finding of result.findings) {
       const findingId = newId("fnd");
       await getDb().run(
@@ -541,7 +579,7 @@ export async function runWorkflows(actor: AuthUser, keys: string[]) {
       entityId: runId,
       detail: { workflow_key: key, ...summary },
     });
-    runs.push({ id: runId, workflow_key: key, name: wf.name, summary, findings: result.findings, approvals: result.approvals });
+    runs.push({ id: runId, workflow_key: key, name, summary, findings: result.findings, approvals: result.approvals });
   }
   return runs;
 }

@@ -1,7 +1,8 @@
 import Database from "better-sqlite3";
 import pg from "pg";
 import { config, sqlitePath } from "../config.js";
-import { AUDIT_APPEND_ONLY_PG, AUDIT_APPEND_ONLY_SQLITE, SCHEMA_SQL } from "./schema.js";
+import { AUDIT_APPEND_ONLY_PG, AUDIT_APPEND_ONLY_SQLITE, PHASE2_SQL, SCHEMA_SQL } from "./schema.js";
+import { nowIso } from "../crypto.js";
 
 export type SqlValue = string | number | null;
 
@@ -74,6 +75,7 @@ export async function initDb(options?: { sqliteFile?: string; databaseUrl?: stri
     });
     client = new PostgresClient(pool);
     await client.exec(SCHEMA_SQL);
+    await client.exec(PHASE2_SQL);
     await client.exec(AUDIT_APPEND_ONLY_PG);
   } else {
     const file = options?.sqliteFile ?? sqlitePath();
@@ -82,9 +84,18 @@ export async function initDb(options?: { sqliteFile?: string; databaseUrl?: stri
     db.pragma("foreign_keys = ON");
     client = new SqliteClient(db);
     await client.exec(SCHEMA_SQL);
+    await client.exec(PHASE2_SQL);
     await client.exec(AUDIT_APPEND_ONLY_SQLITE);
   }
+  await recordMigration(client, "phase1_schema");
+  await recordMigration(client, "phase2_briefs_billing");
   return client;
+}
+
+async function recordMigration(db: DbClient, id: string): Promise<void> {
+  const existing = await db.get<{ id: string }>(`SELECT id FROM schema_migrations WHERE id = ?`, [id]);
+  if (existing) return;
+  await db.run(`INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`, [id, nowIso()]);
 }
 
 export function getDb(): DbClient {

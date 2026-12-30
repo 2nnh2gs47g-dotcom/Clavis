@@ -1,3 +1,5 @@
+import type { CatalogStatus, ConnectorId } from "../types.js";
+
 export interface CatalogWorkflow {
   id: string;
   name: string;
@@ -5,8 +7,11 @@ export interface CatalogWorkflow {
   function: string;
   systems: string;
   mode: string;
-  status: "LIVE" | "PHASE_2";
+  status: CatalogStatus;
   summary: string;
+  required_connectors: ConnectorId[];
+  connector_label: string;
+  citation_rule: string;
 }
 
 const INDUSTRIES = [
@@ -20,6 +25,20 @@ const INDUSTRIES = [
 
 const FUNCTIONS = ["Finance", "RevOps", "Operations", "IT/Security"] as const;
 
+export const CITATION_RULE = "Every finding cites the source records it came from.";
+
+export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
+  quickbooks: "QuickBooks Online",
+  salesforce: "Salesforce",
+  epicor: "Epicor Kinetic",
+  toast: "Toast",
+  paycom: "Paycom",
+  adp: "ADP",
+  qbe: "QuickBooks Enterprise",
+  identity: "an identity directory",
+  email: "email",
+};
+
 const LIVE: CatalogWorkflow[] = [
   {
     id: "uc1-renewal-collections-risk",
@@ -28,8 +47,11 @@ const LIVE: CatalogWorkflow[] = [
     function: "RevOps",
     systems: "Salesforce + QuickBooks Online",
     mode: "Read",
-    status: "LIVE",
+    status: "RUNNABLE",
     summary: "Flags renewals closing inside 21 days that also carry overdue AR or an open P1 case.",
+    required_connectors: ["salesforce", "quickbooks"],
+    connector_label: "Salesforce + QuickBooks Online",
+    citation_rule: CITATION_RULE,
   },
   {
     id: "uc2-closed-won-invoice-check",
@@ -38,8 +60,11 @@ const LIVE: CatalogWorkflow[] = [
     function: "Finance",
     systems: "Salesforce + QuickBooks Online",
     mode: "Read → Draft",
-    status: "LIVE",
+    status: "RUNNABLE",
     summary: "Finds Closed-Won deals with $0 invoiced and stages an invoice draft for second-person approval.",
+    required_connectors: ["salesforce", "quickbooks"],
+    connector_label: "Salesforce + QuickBooks Online",
+    citation_rule: CITATION_RULE,
   },
   {
     id: "uc3-duplicate-vendor-bill",
@@ -48,8 +73,11 @@ const LIVE: CatalogWorkflow[] = [
     function: "Finance",
     systems: "QuickBooks Online",
     mode: "Read → Draft",
-    status: "LIVE",
+    status: "RUNNABLE",
     summary: "Detects duplicate vendor bills and stages a hold draft for Controller sign-off.",
+    required_connectors: ["quickbooks"],
+    connector_label: "QuickBooks Online",
+    citation_rule: CITATION_RULE,
   },
   {
     id: "uc4-early-payment-discounts",
@@ -58,8 +86,11 @@ const LIVE: CatalogWorkflow[] = [
     function: "Finance",
     systems: "QuickBooks Online",
     mode: "Read",
-    status: "LIVE",
+    status: "RUNNABLE",
     summary: "Surfaces unpaid bills whose early-payment discount window closes within seven days.",
+    required_connectors: ["quickbooks"],
+    connector_label: "QuickBooks Online",
+    citation_rule: CITATION_RULE,
   },
   {
     id: "uc5-open-ap-aging",
@@ -68,43 +99,69 @@ const LIVE: CatalogWorkflow[] = [
     function: "Finance",
     systems: "QuickBooks Online",
     mode: "Read",
-    status: "LIVE",
+    status: "RUNNABLE",
     summary: "Summarizes unpaid AP, overdue balances, and amounts due this week.",
+    required_connectors: ["quickbooks"],
+    connector_label: "QuickBooks Online",
+    citation_rule: CITATION_RULE,
   },
 ];
 
-const PHASE2_SEEDS: Array<[string, string, string]> = [
-  ["Manufacturing", "Operations", "Work-order backlog vs promised ship date"],
-  ["Manufacturing", "Finance", "Standard cost variance by plant"],
-  ["Manufacturing", "Operations", "Scrap rate spike by line"],
-  ["Manufacturing", "RevOps", "OEM rebate accrual vs shipments"],
-  ["Manufacturing", "IT/Security", "Shop-floor account sharing review"],
-  ["Multi-Unit Restaurants", "Operations", "Food cost variance by location"],
-  ["Multi-Unit Restaurants", "Finance", "Third-party delivery fee leakage"],
-  ["Multi-Unit Restaurants", "Operations", "Labor vs sales by daypart"],
-  ["Multi-Unit Restaurants", "RevOps", "Catering pipeline aging"],
-  ["Multi-Unit Restaurants", "IT/Security", "POS admin privilege review"],
-  ["Distribution", "Operations", "Fill-rate misses on A items"],
-  ["Distribution", "Finance", "Freight recovery vs billed accessorials"],
-  ["Distribution", "RevOps", "Lost quote reasons by warehouse"],
-  ["Distribution", "Operations", "Slow-moving SKU cash trap"],
-  ["Distribution", "IT/Security", "Warehouse scanner account review"],
-  ["Finance", "Finance", "Unapplied cash aging"],
-  ["Finance", "Finance", "Credit memo without originating invoice"],
-  ["Finance", "Finance", "Vendor master bank-detail change"],
-  ["Finance", "Finance", "Sales tax nexus exposure brief"],
-  ["Finance", "Finance", "Intercompany imbalance"],
-  ["RevOps", "RevOps", "Stage-skip opportunities"],
-  ["RevOps", "RevOps", "Stalled proposals older than 21 days"],
-  ["RevOps", "RevOps", "Discounting above policy"],
-  ["RevOps", "Finance", "Bookings vs billings bridge"],
-  ["RevOps", "RevOps", "Champion left the account"],
-  ["IT/Security", "IT/Security", "Dormant admin accounts"],
-  ["IT/Security", "IT/Security", "MFA gap on finance roles"],
-  ["IT/Security", "IT/Security", "Shared mailbox with payment rights"],
-  ["IT/Security", "Operations", "Integration error budget burn"],
-  ["IT/Security", "IT/Security", "Offboarded user still in CRM"],
+type Seed = {
+  industry: string;
+  fn: string;
+  name: string;
+  required: ConnectorId[];
+};
+
+const PHASE2_SEEDS: Seed[] = [
+  { industry: "Manufacturing", fn: "Operations", name: "Work-order backlog vs promised ship date", required: ["epicor"] },
+  { industry: "Manufacturing", fn: "Finance", name: "Standard cost variance by plant", required: ["epicor"] },
+  { industry: "Manufacturing", fn: "Operations", name: "Scrap rate spike by line", required: ["epicor"] },
+  { industry: "Manufacturing", fn: "RevOps", name: "OEM rebate accrual vs shipments", required: ["epicor"] },
+  { industry: "Manufacturing", fn: "IT/Security", name: "Shop-floor account sharing review", required: ["epicor"] },
+  { industry: "Multi-Unit Restaurants", fn: "Operations", name: "Food cost variance by location", required: ["toast"] },
+  { industry: "Multi-Unit Restaurants", fn: "Finance", name: "Third-party delivery fee leakage", required: ["toast"] },
+  { industry: "Multi-Unit Restaurants", fn: "Operations", name: "Labor vs sales by daypart", required: ["toast", "paycom"] },
+  { industry: "Multi-Unit Restaurants", fn: "RevOps", name: "Catering pipeline aging", required: ["toast"] },
+  { industry: "Multi-Unit Restaurants", fn: "IT/Security", name: "POS admin privilege review", required: ["toast"] },
+  { industry: "Distribution", fn: "Operations", name: "Fill-rate misses on A items", required: ["epicor"] },
+  { industry: "Distribution", fn: "Finance", name: "Freight recovery vs billed accessorials", required: ["qbe"] },
+  { industry: "Distribution", fn: "RevOps", name: "Lost quote reasons by warehouse", required: ["epicor"] },
+  { industry: "Distribution", fn: "Operations", name: "Slow-moving SKU cash trap", required: ["epicor"] },
+  { industry: "Distribution", fn: "IT/Security", name: "Warehouse scanner account review", required: ["epicor"] },
+  { industry: "Finance", fn: "Finance", name: "Unapplied cash aging", required: ["quickbooks"] },
+  { industry: "Finance", fn: "Finance", name: "Credit memo without originating invoice", required: ["quickbooks"] },
+  { industry: "Finance", fn: "Finance", name: "Vendor master bank-detail change", required: ["quickbooks"] },
+  { industry: "Finance", fn: "Finance", name: "Sales tax nexus exposure brief", required: ["quickbooks"] },
+  { industry: "Finance", fn: "Finance", name: "Intercompany imbalance", required: ["quickbooks"] },
+  { industry: "RevOps", fn: "RevOps", name: "Stage-skip opportunities", required: ["salesforce"] },
+  { industry: "RevOps", fn: "RevOps", name: "Stalled proposals older than 21 days", required: ["salesforce"] },
+  { industry: "RevOps", fn: "RevOps", name: "Discounting above policy", required: ["salesforce"] },
+  { industry: "RevOps", fn: "Finance", name: "Bookings vs billings bridge", required: ["salesforce", "quickbooks"] },
+  { industry: "RevOps", fn: "RevOps", name: "Champion left the account", required: ["salesforce"] },
+  { industry: "IT/Security", fn: "IT/Security", name: "Dormant admin accounts", required: ["identity"] },
+  { industry: "IT/Security", fn: "IT/Security", name: "MFA gap on finance roles", required: ["identity"] },
+  { industry: "IT/Security", fn: "IT/Security", name: "Shared mailbox with payment rights", required: ["email"] },
+  { industry: "IT/Security", fn: "Operations", name: "Integration error budget burn", required: ["adp"] },
+  { industry: "IT/Security", fn: "IT/Security", name: "Offboarded user still in CRM", required: ["salesforce"] },
 ];
+
+const LIVE_CONNECTORS = new Set<ConnectorId>(["quickbooks", "salesforce"]);
+
+export function connectorsAreBuilt(required: ConnectorId[]): boolean {
+  return required.every((c) => LIVE_CONNECTORS.has(c));
+}
+
+export function connectorLabel(required: ConnectorId[]): string {
+  return required.map((c) => CONNECTOR_NAMES[c]).join(" + ");
+}
+
+export function needsConnectorLabel(required: ConnectorId[]): string {
+  const missing = required.filter((c) => !LIVE_CONNECTORS.has(c));
+  if (missing.length === 0) return connectorLabel(required);
+  return `Needs ${missing.map((c) => CONNECTOR_NAMES[c]).join(" + ")}`;
+}
 
 function buildCatalog(): CatalogWorkflow[] {
   const items = [...LIVE];
@@ -112,18 +169,22 @@ function buildCatalog(): CatalogWorkflow[] {
   while (items.length < 377) {
     const seed = PHASE2_SEEDS[(n - 1) % PHASE2_SEEDS.length];
     const cycle = Math.floor((n - 1) / PHASE2_SEEDS.length) + 1;
-    const industry = seed[0];
-    const fn = seed[1];
-    const base = seed[2];
+    const runnable = connectorsAreBuilt(seed.required);
+    const name = cycle === 1 ? seed.name : `${seed.name} · variant ${cycle}`;
     items.push({
       id: `lib-${String(n).padStart(3, "0")}`,
-      name: cycle === 1 ? base : `${base} · variant ${cycle}`,
-      industry,
-      function: fn,
-      systems: industry === "Finance" || industry === "RevOps" ? "Salesforce + QuickBooks Online" : "Design-partner sources",
+      name,
+      industry: seed.industry,
+      function: seed.fn,
+      systems: connectorLabel(seed.required),
       mode: n % 3 === 0 ? "Read → Draft" : "Read",
-      status: "PHASE_2",
-      summary: `${base} for ${industry.toLowerCase()} teams. Ready to activate in Phase 2.`,
+      status: runnable ? "RUNNABLE" : "NEEDS_CONNECTOR",
+      summary: runnable
+        ? `${seed.name} for ${seed.industry.toLowerCase()} teams. Runs against ${connectorLabel(seed.required)} records and cites every source.`
+        : `${seed.name} for ${seed.industry.toLowerCase()} teams. ${needsConnectorLabel(seed.required)} before this job can run.`,
+      required_connectors: seed.required,
+      connector_label: runnable ? connectorLabel(seed.required) : needsConnectorLabel(seed.required),
+      citation_rule: CITATION_RULE,
     });
     n += 1;
   }
@@ -134,3 +195,9 @@ export const WORKFLOW_CATALOG: CatalogWorkflow[] = buildCatalog();
 
 export const CATALOG_INDUSTRIES = [...INDUSTRIES];
 export const CATALOG_FUNCTIONS = [...FUNCTIONS];
+
+export function catalogById(id: string): CatalogWorkflow | undefined {
+  return WORKFLOW_CATALOG.find((item) => item.id === id);
+}
+
+export const PHASE2_SEED_NAMES = PHASE2_SEEDS.map((s) => s.name);

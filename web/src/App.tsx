@@ -69,7 +69,7 @@ function Landing({ onUser }: { onUser: (u: User) => void }) {
       <div className="wrap grid metrics">
         <div className="block ink"><div className="metric-label">Read first</div><div className="metric-value">QBO + SFDC</div></div>
         <div className="block vermilion"><div className="metric-label">Writes</div><div className="metric-value">Second person</div></div>
-        <div className="block yellow"><div className="metric-label">Phase 1 jobs</div><div className="metric-value">5 live</div></div>
+        <div className="block yellow"><div className="metric-label">Runnable jobs</div><div className="metric-value">QBO + SFDC</div></div>
         <div className="block amber"><div className="metric-label">Library</div><div className="metric-value">377</div></div>
       </div>
       <div className="footer-note">Clavis drafts. Your team decides.</div>
@@ -159,8 +159,12 @@ function Workspace({ user, onUser }: { user: User; onUser: (u: User | null) => v
           <Link className={loc.pathname.includes("/connectors") ? "active" : ""} to="/app/connectors">Connectors</Link>
           <Link className={loc.pathname.includes("/workflows") ? "active" : ""} to="/app/workflows">Workflows</Link>
           <Link className={loc.pathname.includes("/library") ? "active" : ""} to="/app/library">Library</Link>
+          <Link className={loc.pathname.includes("/briefs") ? "active" : ""} to="/app/briefs">Briefs</Link>
           <Link className={loc.pathname.includes("/approvals") ? "active" : ""} to="/app/approvals">Approvals</Link>
           <Link className={loc.pathname.includes("/audit") ? "active" : ""} to="/app/audit">Audit log</Link>
+          {user.role === "Owner" && (
+            <Link className={loc.pathname.includes("/billing") ? "active" : ""} to="/app/billing">Billing</Link>
+          )}
           <button className="linkish" onClick={signout}>Sign out</button>
         </nav>
       </header>
@@ -180,9 +184,11 @@ function Workspace({ user, onUser }: { user: User; onUser: (u: User | null) => v
         <Route path="/" element={<Dashboard user={user} />} />
         <Route path="/connectors" element={<Connectors />} />
         <Route path="/workflows" element={<Workflows user={user} />} />
-        <Route path="/library" element={<Library />} />
+        <Route path="/library" element={<Library user={user} />} />
+        <Route path="/briefs" element={<Briefs user={user} />} />
         <Route path="/approvals" element={<Approvals user={user} />} />
         <Route path="/audit" element={<AuditLog />} />
+        <Route path="/billing" element={user.role === "Owner" ? <Billing /> : <Navigate to="/app" />} />
       </Routes>
     </>
   );
@@ -191,9 +197,11 @@ function Workspace({ user, onUser }: { user: User; onUser: (u: User | null) => v
 function Dashboard({ user }: { user: User }) {
   const [metrics, setMetrics] = useState<Record<string, number | string> | null>(null);
   const [findings, setFindings] = useState<any[]>([]);
+  const [brief, setBrief] = useState<any>(null);
   useEffect(() => {
     api.dashboard().then(setMetrics).catch(() => setMetrics(null));
     api.findings().then((r) => setFindings(r.findings.slice(0, 6))).catch(() => setFindings([]));
+    api.briefs().then((r) => setBrief(r.briefs[0] || null)).catch(() => setBrief(null));
   }, [user.role, user.id]);
   return (
     <div className="wrap">
@@ -207,6 +215,16 @@ function Dashboard({ user }: { user: User }) {
         <div className="block yellow"><div className="metric-label">Pipeline</div><div className="metric-value">{money(Number(metrics?.pipeline || 0))}</div></div>
         <div className="block amber"><div className="metric-label">Pending approvals</div><div className="metric-value">{Number(metrics?.pending_approvals || 0)}</div></div>
       </div>
+      <div className="section-title"><h2>Latest brief</h2><Link className="btn secondary" to="/app/briefs">Brief settings</Link></div>
+      {brief ? (
+        <article className="finding">
+          <span className="badge live">{brief.kind}</span>
+          <h3>{brief.title}</h3>
+          <pre className="brief-body">{brief.body_text}</pre>
+        </article>
+      ) : (
+        <div className="block">No brief yet. Send a test brief from Briefs. Email and Slack stay optional.</div>
+      )}
       <div className="section-title"><h2>Latest findings</h2><Link className="btn" to="/app/workflows">Run workflows</Link></div>
       {findings.length === 0 && <div className="block">Run a live workflow to generate cited findings.</div>}
       {findings.map((f) => (
@@ -326,11 +344,14 @@ function Workflows({ user }: { user: User }) {
   );
 }
 
-function Library() {
+function Library({ user }: { user: User }) {
   const [q, setQ] = useState("");
   const [industry, setIndustry] = useState("");
   const [status, setStatus] = useState("");
   const [data, setData] = useState<any>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const params = useMemo(() => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
@@ -338,11 +359,31 @@ function Library() {
     if (status) p.set("status", status);
     return p;
   }, [q, industry, status]);
-  useEffect(() => { api.library(params).then(setData); }, [params]);
-  if (!data) return <div className="wrap">Loading library…</div>;
+  async function load() {
+    setData(await api.library(params));
+  }
+  useEffect(() => { load().catch((e) => setError(e.message)); }, [params]);
+  async function run(id: string) {
+    setBusy(id);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.run(id);
+      setNotice(`${res.run.name} finished with ${res.run.summary.findings} cited findings.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  if (!data) return <div className="wrap">{error || "Loading library…"}</div>;
   return (
     <div className="wrap">
-      <div className="section-title"><h2>Workflow library · {data.total}</h2></div>
+      <div className="section-title">
+        <h2>Workflow library · {data.total}</h2>
+        <span>{data.runnable} runnable · {data.needs_connector} need a connector</span>
+      </div>
+      <p>Runnable jobs execute against QuickBooks Online and Salesforce records. Every finding cites its source records. Writes still go to the approval queue.</p>
       <div className="row" style={{ marginBottom: 16 }}>
         <input placeholder="Search workflows" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={industry} onChange={(e) => setIndustry(e.target.value)}>
@@ -351,23 +392,193 @@ function Library() {
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All statuses</option>
-          <option value="LIVE">LIVE</option>
-          <option value="PHASE_2">Phase 2</option>
+          <option value="RUNNABLE">Runnable</option>
+          <option value="NEEDS_CONNECTOR">Needs connector</option>
         </select>
       </div>
+      {error && <div className="error">{error}</div>}
+      {notice && <div className="block yellow">{notice}</div>}
       <table>
-        <thead><tr><th>Workflow</th><th>Industry</th><th>Mode</th><th>Status</th></tr></thead>
+        <thead><tr><th>Workflow</th><th>Industry</th><th>Mode</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {data.items.map((item: any) => (
             <tr key={item.id}>
-              <td><strong>{item.name}</strong><div className="muted">{item.summary}</div></td>
+              <td><strong>{item.name}</strong><div className="muted">{item.summary}</div><div className="muted">{item.systems}</div></td>
               <td>{item.industry}</td>
               <td>{item.mode}</td>
-              <td><span className={`badge ${item.status === "LIVE" ? "live" : "amber"}`}>{item.status === "LIVE" ? "LIVE" : "Phase 2"}</span></td>
+              <td>
+                <span className={`badge ${item.runnable ? "live" : "amber"}`}>
+                  {item.runnable ? "Runnable" : item.availability_label}
+                </span>
+              </td>
+              <td>
+                {item.runnable ? (
+                  <button className="btn secondary" disabled={!!busy || user.role === "Viewer"} onClick={() => run(item.id)}>
+                    {busy === item.id ? "Running…" : "Run"}
+                  </button>
+                ) : (
+                  <span className="muted">Not runnable</span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function Briefs({ user }: { user: User }) {
+  const [data, setData] = useState<any>(null);
+  const [history, setHistory] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [webhook, setWebhook] = useState("");
+  const canEdit = user.role === "Owner" || user.role === "Controller";
+  async function load() {
+    const [settings, briefs] = await Promise.all([api.briefSettings(), api.briefs()]);
+    setData(settings);
+    setHistory(briefs);
+  }
+  useEffect(() => { load().catch((e) => setError(e.message)); }, [user.id, user.role]);
+  async function save(patch: Record<string, unknown>) {
+    setError("");
+    try {
+      setData(await api.saveBriefSettings(patch));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function sendTest() {
+    setError("");
+    try {
+      await api.sendTestBrief();
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  if (!data) return <div className="wrap">{error || "Loading briefs…"}</div>;
+  const schedule = data.schedule;
+  return (
+    <div className="wrap">
+      <div className="section-title">
+        <h2>Scheduled briefs</h2>
+        <button className="btn" disabled={user.role === "Viewer"} onClick={sendTest}>Send test brief</button>
+      </div>
+      <p>Weekly briefs always land in the dashboard. Email and Slack deliver only when those channels are configured.</p>
+      {error && <div className="error">{error}</div>}
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        <div className="block ink">
+          <div className="metric-label">Dashboard</div>
+          <p>{data.channels.dashboard.detail}</p>
+        </div>
+        <div className={`block ${data.channels.email.configured ? "yellow" : "amber"}`}>
+          <div className="metric-label">Email</div>
+          <p>{data.channels.email.detail}</p>
+        </div>
+        <div className={`block ${data.channels.slack.configured ? "yellow" : "amber"}`}>
+          <div className="metric-label">Slack</div>
+          <p>{data.channels.slack.detail}</p>
+        </div>
+      </div>
+      <div className="section-title"><h2>Schedule</h2></div>
+      <div className="form">
+        <label>Enabled
+          <select disabled={!canEdit} value={schedule.enabled ? "1" : "0"} onChange={(e) => save({ enabled: e.target.value === "1" })}>
+            <option value="1">On</option>
+            <option value="0">Off</option>
+          </select>
+        </label>
+        <label>Weekday
+          <select disabled={!canEdit} value={schedule.weekday} onChange={(e) => save({ weekday: Number(e.target.value) })}>
+            {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => (
+              <option key={d} value={i}>{d}</option>
+            ))}
+          </select>
+        </label>
+        <label>Hour (UTC)
+          <input disabled={!canEdit} type="number" min={0} max={23} value={schedule.hour} onChange={(e) => save({ hour: Number(e.target.value) })} />
+        </label>
+        <label>Email recipient
+          <input disabled={!canEdit} defaultValue={schedule.email_to} onBlur={(e) => save({ email_to: e.target.value })} />
+        </label>
+        <label>Slack incoming webhook
+          <input disabled={!canEdit} value={webhook} placeholder="https://hooks.slack.com/services/..." onChange={(e) => setWebhook(e.target.value)} />
+        </label>
+        {canEdit && (
+          <button className="btn secondary" onClick={() => save({ slack_webhook_url: webhook || null })}>Save Slack webhook</button>
+        )}
+        {!canEdit && <div className="muted">Owner or Controller can change the schedule and Slack webhook.</div>}
+      </div>
+      <div className="section-title"><h2>Brief history</h2></div>
+      {(history?.briefs || []).length === 0 && <div className="block">No briefs yet.</div>}
+      {(history?.briefs || []).map((brief: any) => (
+        <article className="finding" key={brief.id}>
+          <span className="badge live">{brief.kind}</span>
+          <h3>{brief.title}</h3>
+          <pre className="brief-body">{brief.body_text}</pre>
+          <div className="muted">
+            {(history.deliveries || [])
+              .filter((d: any) => d.brief_id === brief.id)
+              .map((d: any) => `${d.channel}: ${d.status}`)
+              .join(" · ")}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function Billing() {
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.billing().then(setData).catch((e) => setError(e.message)); }, []);
+  async function checkout(planId: string) {
+    setError("");
+    try {
+      const res = await api.checkout(planId);
+      if (res.url) window.location.href = res.url;
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function portal() {
+    setError("");
+    try {
+      const res = await api.portal();
+      if (res.url) window.location.href = res.url;
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  if (!data) return <div className="wrap">{error || "Loading billing…"}</div>;
+  return (
+    <div className="wrap">
+      <div className="section-title"><h2>Billing</h2><span className="badge warn">{data.mode}</span></div>
+      <p>{data.note}</p>
+      {!data.enabled && <div className="block yellow">Billing is off. Set BILLING_ENABLED=1 and Stripe test keys to open checkout. Live billing requires owner approval.</div>}
+      {data.live_key_blocked && <div className="error">{data.key_error}</div>}
+      {error && <div className="error">{error}</div>}
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+        {data.plans.map((plan: any) => (
+          <div className="block" key={plan.id}>
+            <div className="metric-label">{plan.placeholder ? "Placeholder plan" : "Configured plan"}</div>
+            <h3>{plan.name}</h3>
+            <p>Price ID: {plan.price_id}</p>
+            <button className="btn" disabled={!data.enabled || plan.placeholder} onClick={() => checkout(plan.id)}>
+              Start test checkout
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="section-title"><h2>Subscription</h2></div>
+      <div className="block">
+        <p>Status: {data.account?.status || "none"}</p>
+        <p>Plan: {data.account?.plan_id || "none"}</p>
+        <button className="btn secondary" disabled={!data.enabled || !data.account?.stripe_customer_id} onClick={portal}>
+          Open customer portal
+        </button>
+      </div>
     </div>
   );
 }
@@ -426,7 +637,7 @@ function AuditLog() {
       </div>
       <select value={action} onChange={(e) => setAction(e.target.value)}>
         <option value="">All actions</option>
-        {["login", "connection_change", "workflow_run", "finding_generated", "draft_staged", "approval_decision", "rejection_decision", "execution"].map((a) => (
+        {["login", "connection_change", "workflow_run", "finding_generated", "draft_staged", "approval_decision", "rejection_decision", "execution", "brief_settings_updated", "brief_generated", "brief_test_sent", "brief_delivered", "billing_checkout_started", "billing_portal_opened", "billing_subscription_synced"].map((a) => (
           <option key={a}>{a}</option>
         ))}
       </select>
