@@ -38,6 +38,12 @@ describe("demo workspaces", () => {
     expect(audit.json().events.length).toBeGreaterThan(0);
     const lib = await app.inject({ method: "GET", url: "/api/library", headers: { cookie } });
     expect(lib.json().runnable).toBe(377);
+    const findings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie } });
+    const titles = findings.json().findings.map((f: { title: string; workflow_key: string }) => `${f.workflow_key}::${f.title}`);
+    expect(new Set(titles).size).toBe(titles.length);
+    const workflows = await app.inject({ method: "GET", url: "/api/workflows", headers: { cookie } });
+    expect(workflows.json().heading).toBe("Demo workflows");
+    expect(workflows.json().items.every((w: { status_label: string }) => w.status_label === "Demo data")).toBe(true);
     await app.close();
   });
 

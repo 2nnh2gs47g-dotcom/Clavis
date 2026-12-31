@@ -328,12 +328,16 @@ function Connectors() {
 
 function Workflows({ user }: { user: User }) {
   const [live, setLive] = useState<any[]>([]);
+  const [heading, setHeading] = useState("Demo workflows");
+  const [runAllLabel, setRunAllLabel] = useState("Run all · Weekly Executive Brief");
   const [findings, setFindings] = useState<any[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   async function refresh() {
     const [w, f] = await Promise.all([api.workflows(), api.findings()]);
-    setLive(w.live);
+    setLive(w.items || w.live);
+    setHeading(w.heading || "Demo workflows");
+    setRunAllLabel(w.run_all_label || "Run all · Weekly Executive Brief");
     setFindings(f.findings);
   }
   useEffect(() => { refresh().catch((e) => setError(e.message)); }, [user.id]);
@@ -353,16 +357,16 @@ function Workflows({ user }: { user: User }) {
   return (
     <div className="wrap">
       <div className="section-title">
-        <h2>Live workflows</h2>
+        <h2>{heading}</h2>
         <button className="btn" disabled={!!busy || user.role === "Viewer"} onClick={() => run()}>
-          {busy === "all" ? "Running brief…" : "Run all 5 · Weekly Executive Brief"}
+          {busy === "all" ? "Running brief…" : runAllLabel}
         </button>
       </div>
       {error && <div className="error">{error}</div>}
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         {live.map((w) => (
           <div className="block" key={w.key}>
-            <span className="badge live">LIVE</span>
+            <span className={`badge ${w.status === "LIVE" ? "live" : "amber"}`}>{w.status_label || (w.status === "LIVE" ? "Live" : "Demo data")}</span>
             <h3>{w.name}</h3>
             <p>{w.systems} · {w.mode}</p>
             <button className="btn secondary" disabled={!!busy || user.role === "Viewer"} onClick={() => run(w.key)}>

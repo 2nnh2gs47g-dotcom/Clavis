@@ -47,7 +47,7 @@ import {
   switchDemoRole,
 } from "./services.js";
 import { LIVE_CONNECTOR_IDS } from "./types.js";
-import { LIVE_WORKFLOWS } from "./workflows/detectors.js";
+import { flagshipKeysFor, flagshipWorkflowsFor, workflowStatusLabel } from "./library/flagship.js";
 import type { AuthUser, Role } from "./types.js";
 import { ROLES } from "./types.js";
 import { newId } from "./crypto.js";
@@ -307,18 +307,31 @@ export async function buildApp() {
   });
 
   app.get("/api/workflows", async (req) => {
-    requireUser(req);
+    const user = requireUser(req);
+    const connections = await listConnections(user.tenant_id);
+    const items = flagshipWorkflowsFor(user).map((w) => {
+      const status = workflowStatusLabel(w.required_connectors, connections);
+      return {
+        key: w.key,
+        name: w.name,
+        systems: w.systems,
+        mode: w.mode,
+        status,
+        status_label: status === "LIVE" ? "Live" : "Demo data",
+      };
+    });
+    const allLive = items.every((item) => item.status === "LIVE");
     return {
-      live: LIVE_WORKFLOWS.map((w) => ({ key: w.key, name: w.name, systems: w.systems, mode: w.mode, status: "LIVE" })),
+      heading: allLive ? "Live workflows" : "Demo workflows",
+      run_all_label: `Run all ${items.length} · Weekly Executive Brief`,
+      live: items,
+      items,
     };
   });
 
   app.post("/api/workflows/run-all", async (req) => {
     const user = requireUser(req);
-    const runs = await runWorkflows(
-      user,
-      LIVE_WORKFLOWS.map((w) => w.key),
-    );
+    const runs = await runWorkflows(user, flagshipKeysFor(user));
     return { brief: "Weekly Executive Brief", runs };
   });
 

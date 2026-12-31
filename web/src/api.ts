@@ -42,7 +42,13 @@ export const api = {
   dashboard: () => request<Record<string, number | string>>("/api/dashboard"),
   connections: () => request<any>("/api/connections"),
   attachDemoConnectors: () => request("/api/connections/demo", { method: "POST" }),
-  workflows: () => request<{ live: Array<{ key: string; name: string; systems: string; mode: string }> }>("/api/workflows"),
+  workflows: () =>
+    request<{
+      heading: string;
+      run_all_label: string;
+      live: Array<{ key: string; name: string; systems: string; mode: string; status: string; status_label: string }>;
+      items: Array<{ key: string; name: string; systems: string; mode: string; status: string; status_label: string }>;
+    }>("/api/workflows"),
   run: (key: string) => request<any>(`/api/workflows/${key}/run`, { method: "POST" }),
   runAll: () => request<any>("/api/workflows/run-all", { method: "POST" }),
   findings: () => request<{ findings: any[] }>("/api/findings"),

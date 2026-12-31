@@ -1,7 +1,7 @@
 import { getDb } from "../db/client.js";
 import { decryptSecret, encryptSecret, newId, nowIso } from "../crypto.js";
 import { audit, dashboardMetrics, ensureBriefSchedule, HttpError, listFindings, runWorkflows } from "../services.js";
-import { LIVE_WORKFLOWS } from "../workflows/detectors.js";
+import { flagshipKeysFor } from "../library/flagship.js";
 import type { AuthUser } from "../types.js";
 import { deliveryAdapters, smtpConfigured, smtpStatus } from "./channels.js";
 
@@ -140,7 +140,7 @@ export async function updateBriefSettings(
 async function composeBrief(actor: AuthUser, kind: "scheduled" | "test") {
   const runs = await runWorkflows(
     actor,
-    LIVE_WORKFLOWS.map((w) => w.key),
+    flagshipKeysFor(actor),
   );
   const metrics = await dashboardMetrics(actor);
   const findings = await listFindings(actor.tenant_id);

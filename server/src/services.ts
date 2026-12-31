@@ -566,6 +566,11 @@ export async function runWorkflows(actor: AuthUser, keys: string[]) {
       [runId, actor.tenant_id, key, "running", actor.id, null, created, null],
     );
     const result = runRunnableWorkflow(key, snapshot);
+    await getDb().run(`DELETE FROM findings WHERE tenant_id = ? AND workflow_key = ?`, [actor.tenant_id, key]);
+    await getDb().run(
+      `DELETE FROM approval_items WHERE tenant_id = ? AND workflow_key = ? AND status IN ('DRAFT_STAGED', 'PENDING_APPROVAL')`,
+      [actor.tenant_id, key],
+    );
     for (const finding of result.findings) {
       const findingId = newId("fnd");
       await getDb().run(

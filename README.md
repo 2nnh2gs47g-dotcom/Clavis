@@ -50,7 +50,7 @@ Each workspace is synthetic and ready to present: cited findings, staged drafts 
 | Brightwell Advisory Partners | Professional Services | QuickBooks Online, Salesforce, ADP |
 | Cedar & Pine Holdings | Multi-Entity / IT Ops | Identity directory, email, QuickBooks Online, Salesforce |
 
-Every demo workspace attaches the full demo adapter set so all 377 library jobs can run. Industry data is richer for the workflows that workspace is meant to show.
+Every demo workspace attaches the full demo adapter set so all 377 library jobs can run. Industry data is richer for the workflows that workspace is meant to show. The Workflows page features that workspace's flagship jobs, labels demo runs as **Demo data**, and **Run all** plus the weekly brief use that same set. Re-running a job replaces its previous findings instead of duplicating them. **Live** appears only when QuickBooks Online or Salesforce is connected over OAuth.
 
 Pre-seed all demo workspaces into the local database:
 

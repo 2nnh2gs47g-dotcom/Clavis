@@ -2,15 +2,8 @@ import { getDb } from "../db/client.js";
 import { newId, nowIso } from "../crypto.js";
 import { profileSnapshot } from "./profiles.js";
 import { runRunnableWorkflow } from "../library/engine.js";
+import { flagshipKeysFor } from "../library/flagship.js";
 import type { AuthUser, DemoProfileId } from "../types.js";
-
-const STARTER_JOBS: Record<DemoProfileId, string[]> = {
-  "field-services": ["uc2-closed-won-invoice-check", "uc3-duplicate-vendor-bill", "lib-016"],
-  manufacturing: ["lib-001", "lib-012", "uc2-closed-won-invoice-check"],
-  restaurants: ["lib-006", "lib-007", "uc3-duplicate-vendor-bill"],
-  "professional-services": ["uc1-renewal-collections-risk", "lib-027", "uc2-closed-won-invoice-check"],
-  "it-ops": ["lib-024", "lib-025", "lib-026"],
-};
 
 export async function clearDemoOperationalData(tenantId: string): Promise<void> {
   const db = getDb();
@@ -23,7 +16,7 @@ export async function clearDemoOperationalData(tenantId: string): Promise<void> 
 
 export async function seedDemoReadyState(actor: AuthUser, profile: DemoProfileId): Promise<void> {
   const snapshot = profileSnapshot(profile, actor.demo_as_of || "2026-12-24");
-  const jobs = STARTER_JOBS[profile];
+  const jobs = flagshipKeysFor({ is_demo: true, demo_profile: profile });
   for (const key of jobs) {
     const result = runRunnableWorkflow(key, snapshot);
     const runId = newId("run");
