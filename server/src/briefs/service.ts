@@ -317,8 +317,8 @@ export async function runDueBriefs(now = new Date()): Promise<number> {
           role: AuthUser["role"];
         }>(`SELECT id, tenant_id, email, name, role FROM users WHERE tenant_id = ? LIMIT 1`, [schedule.tenant_id]);
     if (!fallback) continue;
-    const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null }>(
-      `SELECT name, is_demo, demo_as_of FROM tenants WHERE id = ?`,
+    const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null; demo_profile: string | null }>(
+      `SELECT name, is_demo, demo_as_of, demo_profile FROM tenants WHERE id = ?`,
       [schedule.tenant_id],
     );
     const actor: AuthUser = {
@@ -330,6 +330,7 @@ export async function runDueBriefs(now = new Date()): Promise<number> {
       tenant_name: tenant?.name || "",
       is_demo: Boolean(tenant?.is_demo),
       demo_as_of: tenant?.demo_as_of ?? null,
+      demo_profile: tenant?.demo_profile ?? null,
     };
     await generateAndDeliverBrief(actor, "scheduled");
     ran += 1;

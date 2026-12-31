@@ -148,8 +148,23 @@ const PHASE2_SEEDS: Seed[] = [
 ];
 
 const LIVE_CONNECTORS = new Set<ConnectorId>(["quickbooks", "salesforce"]);
+const DEMO_CONNECTORS = new Set<ConnectorId>([
+  "quickbooks",
+  "salesforce",
+  "epicor",
+  "toast",
+  "paycom",
+  "adp",
+  "qbe",
+  "identity",
+  "email",
+]);
 
 export function connectorsAreBuilt(required: ConnectorId[]): boolean {
+  return required.every((c) => DEMO_CONNECTORS.has(c));
+}
+
+export function connectorsHaveLivePath(required: ConnectorId[]): boolean {
   return required.every((c) => LIVE_CONNECTORS.has(c));
 }
 
@@ -171,6 +186,7 @@ function buildCatalog(): CatalogWorkflow[] {
     const cycle = Math.floor((n - 1) / PHASE2_SEEDS.length) + 1;
     const runnable = connectorsAreBuilt(seed.required);
     const name = cycle === 1 ? seed.name : `${seed.name} · variant ${cycle}`;
+    const livePath = connectorsHaveLivePath(seed.required);
     items.push({
       id: `lib-${String(n).padStart(3, "0")}`,
       name,
@@ -179,11 +195,11 @@ function buildCatalog(): CatalogWorkflow[] {
       systems: connectorLabel(seed.required),
       mode: n % 3 === 0 ? "Read → Draft" : "Read",
       status: runnable ? "RUNNABLE" : "NEEDS_CONNECTOR",
-      summary: runnable
-        ? `${seed.name} for ${seed.industry.toLowerCase()} teams. Runs against ${connectorLabel(seed.required)} records and cites every source.`
-        : `${seed.name} for ${seed.industry.toLowerCase()} teams. ${needsConnectorLabel(seed.required)} before this job can run.`,
+      summary: `${seed.name} for ${seed.industry.toLowerCase()} teams. Runs against ${connectorLabel(seed.required)} records and cites every source.${
+        livePath ? " Live connectors are available when QuickBooks Online or Salesforce OAuth is configured." : " Demo data is used for this job."
+      }`,
       required_connectors: seed.required,
-      connector_label: runnable ? connectorLabel(seed.required) : needsConnectorLabel(seed.required),
+      connector_label: connectorLabel(seed.required),
       citation_rule: CITATION_RULE,
     });
     n += 1;

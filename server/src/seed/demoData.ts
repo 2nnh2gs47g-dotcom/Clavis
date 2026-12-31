@@ -1,4 +1,5 @@
-import type { ConnectorSnapshot } from "../types.js";
+import type { ConnectorSnapshot, DemoProfileId } from "../types.js";
+import { emptySystemRecords, systemRecords } from "./systemData.js";
 
 export const DEMO_AS_OF = "2026-12-24";
 export const DEMO_COMPANY = "Northline Field Services";
@@ -370,13 +371,11 @@ export function demoSnapshot(asOf = DEMO_AS_OF): ConnectorSnapshot {
         region: "US-W",
       },
     ],
+    ...systemRecords("field-services"),
   };
 }
 
-export function emptySnapshotExtras(): Pick<
-  ConnectorSnapshot,
-  "payments" | "credit_memos" | "crm_users" | "contacts" | "vendors" | "customers"
-> {
+export function emptySnapshotExtras(): Omit<ConnectorSnapshot, "as_of" | "invoices" | "bills" | "opportunities" | "cases" | "accounts"> {
   return {
     payments: [],
     credit_memos: [],
@@ -384,7 +383,30 @@ export function emptySnapshotExtras(): Pick<
     contacts: [],
     vendors: [],
     customers: [],
+    ...emptySystemRecords(),
   };
+}
+
+export function emptySnapshot(asOf: string): ConnectorSnapshot {
+  return {
+    as_of: asOf,
+    invoices: [],
+    bills: [],
+    opportunities: [],
+    cases: [],
+    accounts: [],
+    ...emptySnapshotExtras(),
+  };
+}
+
+export function isDemoProfile(value: string | null | undefined): value is DemoProfileId {
+  return (
+    value === "field-services" ||
+    value === "manufacturing" ||
+    value === "restaurants" ||
+    value === "professional-services" ||
+    value === "it-ops"
+  );
 }
 
 export function money(n: number): string {

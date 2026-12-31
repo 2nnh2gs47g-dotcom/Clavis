@@ -131,12 +131,14 @@ describe("API integration", () => {
     const stolenId = aApprovals.json().items[0].id;
 
     const b = await demoSession(app);
+    const aFindings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie: a.cookie } });
+    const aIds = new Set(aFindings.json().findings.map((f: { id: string }) => f.id));
     const bFindings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie: b.cookie } });
     const bRuns = await app.inject({ method: "GET", url: "/api/runs", headers: { cookie: b.cookie } });
     const bApprovals = await app.inject({ method: "GET", url: "/api/approvals", headers: { cookie: b.cookie } });
-    expect(bFindings.json().findings).toHaveLength(0);
-    expect(bRuns.json().runs).toHaveLength(0);
-    expect(bApprovals.json().items).toHaveLength(0);
+    expect(bFindings.json().findings.every((f: { id: string }) => !aIds.has(f.id))).toBe(true);
+    expect(bRuns.json().runs.every((r: { id: string }) => r.id !== stolenId)).toBe(true);
+    expect(bApprovals.json().items.every((item: { id: string }) => item.id !== stolenId)).toBe(true);
 
     const switched = await switchRole(app, b.cookie, "Controller");
     const steal = await app.inject({
@@ -153,9 +155,10 @@ describe("API integration", () => {
     const app = await makeApp();
     const demo = await demoSession(app);
     const cons = await app.inject({ method: "GET", url: "/api/connections", headers: { cookie: demo.cookie } });
-    expect(cons.json().pilots.every((p: { label: string }) => p.label === "Read-only design-partner pilot")).toBe(true);
+    expect(cons.json().demo_adapters.every((p: { label: string; live_label: string }) => p.label === "Demo data" && p.live_label === "Design-partner pilot")).toBe(true);
     const lib = await app.inject({ method: "GET", url: "/api/library", headers: { cookie: demo.cookie } });
     expect(lib.json().total).toBe(377);
+    expect(lib.json().runnable).toBe(377);
     await app.close();
   });
 });

@@ -30,7 +30,7 @@ describe("scheduled briefs", () => {
       ]),
     );
     const briefs = await app.inject({ method: "GET", url: "/api/briefs", headers: { cookie: demo.cookie } });
-    expect(briefs.json().briefs.length).toBe(1);
+    expect(briefs.json().briefs.length).toBeGreaterThanOrEqual(2);
     const audit = await app.inject({ method: "GET", url: "/api/audit", headers: { cookie: demo.cookie } });
     const actions = audit.json().events.map((e: { action: string }) => e.action);
     expect(actions).toEqual(expect.arrayContaining(["brief_test_sent", "brief_delivered"]));

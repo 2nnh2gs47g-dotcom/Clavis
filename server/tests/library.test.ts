@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { closeDb } from "../src/db/client.js";
 import { demoSnapshot } from "../src/seed/demoData.js";
+import { profileSnapshot } from "../src/seed/profiles.js";
 import { WORKFLOW_CATALOG } from "../src/library/catalog.js";
 import { getRunnableDefinition, runRunnableWorkflow } from "../src/library/engine.js";
 import { cookieFrom, demoSession, makeApp } from "./helpers.js";
 
 const snap = demoSnapshot("2026-12-24");
 const runnable = WORKFLOW_CATALOG.filter((w) => w.status === "RUNNABLE");
-const blocked = WORKFLOW_CATALOG.filter((w) => w.status === "NEEDS_CONNECTOR");
 
-describe("Phase 2 workflow library", () => {
+describe("workflow library", () => {
   afterEach(async () => {
     await closeDb();
   });
 
-  it("defines input, citation rules, and structured output for every runnable workflow", () => {
-    expect(runnable.length).toBeGreaterThan(50);
+  it("defines input, citation rules, and structured output for every library workflow", () => {
+    expect(WORKFLOW_CATALOG).toHaveLength(377);
+    expect(runnable).toHaveLength(377);
     for (const item of runnable) {
       const def = getRunnableDefinition(item.id);
       expect(def, item.id).toBeTruthy();
@@ -25,7 +26,7 @@ describe("Phase 2 workflow library", () => {
     }
   });
 
-  it.each(runnable.map((item) => [item.id, item.name]))(
+  it.each(WORKFLOW_CATALOG.map((item) => [item.id, item.name]))(
     "executes %s against demo connector data with citations",
     (id) => {
       const result = runRunnableWorkflow(id, snap);
@@ -41,31 +42,38 @@ describe("Phase 2 workflow library", () => {
     },
   );
 
-  it("labels workflows that need unbuilt connectors as not runnable", async () => {
-    expect(blocked.length).toBeGreaterThan(50);
-    const labels = blocked.map((w) => w.connector_label).join(" | ");
-    expect(labels).toContain("Needs Epicor Kinetic");
-    expect(labels).toContain("Needs Toast");
-    expect(labels).toContain("Paycom");
-    expect(labels).toContain("Needs ADP");
-    expect(labels).toContain("Needs QuickBooks Enterprise");
+  it("executes every job against each industry demo snapshot", () => {
+    for (const profile of ["manufacturing", "restaurants", "professional-services", "it-ops"] as const) {
+      const industrySnap = profileSnapshot(profile, "2026-12-24");
+      for (const item of WORKFLOW_CATALOG) {
+        const result = runRunnableWorkflow(item.id, industrySnap);
+        for (const finding of result.findings) {
+          expect(finding.source_record_ids.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
 
+  it("labels all 377 jobs runnable on demo data in a demo workspace", async () => {
     const app = await makeApp();
     const demo = await demoSession(app);
-    const lib = await app.inject({ method: "GET", url: "/api/library?status=NEEDS_CONNECTOR", headers: { cookie: demo.cookie } });
+    const lib = await app.inject({ method: "GET", url: "/api/library", headers: { cookie: demo.cookie } });
     expect(lib.statusCode).toBe(200);
-    expect(lib.json().items.length).toBe(blocked.length);
-    expect(lib.json().items.every((item: { runnable: boolean; availability_label: string }) => item.runnable === false)).toBe(true);
-    expect(lib.json().items.some((item: { availability_label: string }) => item.availability_label.includes("Needs Epicor Kinetic"))).toBe(true);
+    expect(lib.json().total).toBe(377);
+    expect(lib.json().runnable).toBe(377);
+    expect(lib.json().items.every((item: { runnable: boolean }) => item.runnable)).toBe(true);
+    expect(lib.json().items.some((item: { systems: string }) => item.systems.includes("Toast"))).toBe(true);
+    expect(lib.json().items.some((item: { availability_label: string }) => item.availability_label.includes("demo data"))).toBe(true);
 
-    const blockedId = blocked[0].id;
+    const toastJob = lib.json().items.find((item: { systems: string; name: string }) => item.systems === "Toast" && item.name.startsWith("Food cost"));
     const run = await app.inject({
       method: "POST",
-      url: `/api/workflows/${blockedId}/run`,
+      url: `/api/workflows/${toastJob.id}/run`,
       headers: { cookie: demo.cookie },
     });
-    expect(run.statusCode).toBe(409);
-    expect(run.json().error).toMatch(/not runnable/i);
+    expect(run.statusCode).toBe(200);
+    expect(run.json().run.findings.length).toBeGreaterThan(0);
+    expect(run.json().run.findings[0].source_record_ids.length).toBeGreaterThan(0);
     await app.close();
   });
 
@@ -89,7 +97,7 @@ describe("Phase 2 workflow library", () => {
     await app.close();
   });
 
-  it("marks QBO/SFDC jobs as needing a connection when connectors are absent", async () => {
+  it("marks jobs as needing a connection when connectors are absent", async () => {
     const app = await makeApp();
     const signup = await app.inject({
       method: "POST",

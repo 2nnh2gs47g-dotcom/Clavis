@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.server.json && vite build --config web/vite.config.ts",
     "start": "node server/dist/index.js",
     "test": "vitest run --config vitest.config.ts",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "seed:demo": "tsx server/src/seed/preseed.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

@@ -24,6 +24,7 @@ import {
   attachDemoConnections,
   audit,
   connectedProviders,
+  connectorRunSource,
   createSession,
   dashboardMetrics,
   decideApproval,
@@ -32,10 +33,12 @@ import {
   listApprovals,
   listAudit,
   listConnections,
+  listDemoWorkspaces,
   listFindings,
   listRuns,
   loadAuthUser,
   missingConnectors,
+  resetDemoWorkspace,
   runWorkflows,
   saveOauthConnection,
   signin,
@@ -43,17 +46,20 @@ import {
   startDemoWorkspace,
   switchDemoRole,
 } from "./services.js";
+import { LIVE_CONNECTOR_IDS } from "./types.js";
 import { LIVE_WORKFLOWS } from "./workflows/detectors.js";
 import type { AuthUser, Role } from "./types.js";
 import { ROLES } from "./types.js";
 import { newId } from "./crypto.js";
 
-const PILOT_CONNECTORS = [
+const DEMO_ONLY_CONNECTORS = [
   { provider: "epicor", name: "Epicor Kinetic" },
   { provider: "toast", name: "Toast" },
   { provider: "paycom", name: "Paycom" },
   { provider: "adp", name: "ADP" },
   { provider: "qbe", name: "QuickBooks Enterprise" },
+  { provider: "identity", name: "Identity directory" },
+  { provider: "email", name: "Email" },
 ];
 
 declare module "fastify" {
@@ -154,10 +160,21 @@ export async function buildApp() {
     return { user: req.authUser };
   });
 
-  app.post("/api/demo/start", async (_req, reply) => {
-    const { sessionId } = await startDemoWorkspace();
+  app.get("/api/demo/workspaces", async () => {
+    return { workspaces: listDemoWorkspaces() };
+  });
+
+  app.post("/api/demo/start", async (req, reply) => {
+    const profile = (req.body as { profile?: string } | undefined)?.profile;
+    const { sessionId } = await startDemoWorkspace(profile);
     setSession(reply, sessionId);
     return { user: await loadAuthUser(sessionId) };
+  });
+
+  app.post("/api/demo/reset", async (req) => {
+    const user = requireUser(req);
+    await resetDemoWorkspace(user);
+    return { ok: true, user };
   });
 
   app.post("/api/demo/switch-role", async (req, reply) => {
@@ -198,9 +215,18 @@ export async function buildApp() {
           connection: live.find((c) => c.provider === "salesforce") || null,
         },
       ],
-      pilots: PILOT_CONNECTORS.map((p) => ({
+      demo_adapters: DEMO_ONLY_CONNECTORS.map((p) => ({
         ...p,
-        label: "Read-only design-partner pilot",
+        label: "Demo data",
+        live_label: "Design-partner pilot",
+        status: live.find((c) => c.provider === p.provider)?.status || "available",
+        connection: live.find((c) => c.provider === p.provider) || null,
+        live_supported: false,
+      })),
+      pilots: DEMO_ONLY_CONNECTORS.map((p) => ({
+        ...p,
+        label: "Demo data",
+        live_label: "Design-partner pilot",
         status: "preview",
       })),
     };
@@ -317,6 +343,7 @@ export async function buildApp() {
   app.get("/api/library", async (req) => {
     const user = requireUser(req);
     const connected = await connectedProviders(user.tenant_id);
+    const connections = await listConnections(user.tenant_id);
     const q = ((req.query as { q?: string; industry?: string; status?: string }).q || "").toLowerCase();
     const industry = (req.query as { industry?: string }).industry || "";
     const status = (req.query as { status?: string }).status || "";
@@ -328,17 +355,24 @@ export async function buildApp() {
     }).map((item) => {
       const missing = missingConnectors(item.required_connectors, connected);
       const runnable = item.status === "RUNNABLE" && missing.length === 0;
+      const run_source = connectorRunSource(item.required_connectors, connections);
+      const live_capable = item.required_connectors.every((c) => LIVE_CONNECTOR_IDS.includes(c));
       const availability_label = runnable
-        ? "Runnable"
-        : item.status === "NEEDS_CONNECTOR"
-          ? item.connector_label
-          : `Needs ${missing.map((c) => CONNECTOR_NAMES[c]).join(" + ")}`;
+        ? run_source === "live"
+          ? "Runnable · live connectors"
+          : run_source === "mixed"
+            ? "Runnable · live + demo data"
+            : "Runnable · demo data"
+        : `Needs ${missing.map((c) => CONNECTOR_NAMES[c]).join(" + ")}`;
       return {
         ...item,
         runnable,
         availability: runnable ? "runnable" : "needs_connector",
         availability_label,
         missing_connectors: missing,
+        run_source,
+        live_capable,
+        systems: item.systems,
         definition: runnable
           ? {
               inputs: getRunnableDefinition(item.id)?.inputs,
@@ -347,10 +381,12 @@ export async function buildApp() {
           : null,
       };
     });
+    const runnableNow = WORKFLOW_CATALOG.filter((item) => missingConnectors(item.required_connectors, connected).length === 0).length;
     return {
       total: WORKFLOW_CATALOG.length,
-      runnable: WORKFLOW_CATALOG.filter((item) => item.status === "RUNNABLE").length,
-      needs_connector: WORKFLOW_CATALOG.filter((item) => item.status === "NEEDS_CONNECTOR").length,
+      runnable: runnableNow,
+      catalog_runnable: WORKFLOW_CATALOG.filter((item) => item.status === "RUNNABLE").length,
+      needs_connector: WORKFLOW_CATALOG.length - runnableNow,
       industries: CATALOG_INDUSTRIES,
       functions: CATALOG_FUNCTIONS,
       items,
@@ -363,15 +399,18 @@ export async function buildApp() {
     const item = WORKFLOW_CATALOG.find((w) => w.id === id);
     if (!item) throw new HttpError(404, "Unknown workflow");
     const connected = await connectedProviders(user.tenant_id);
+    const connections = await listConnections(user.tenant_id);
     const missing = missingConnectors(item.required_connectors, connected);
     const runnable = item.status === "RUNNABLE" && missing.length === 0;
+    const run_source = connectorRunSource(item.required_connectors, connections);
     return {
       item: {
         ...item,
         runnable,
         availability: runnable ? "runnable" : "needs_connector",
-        availability_label: runnable ? "Runnable" : item.connector_label,
+        availability_label: runnable ? `Runnable · ${run_source === "live" ? "live connectors" : "demo data"}` : item.connector_label,
         missing_connectors: missing,
+        run_source,
       },
       definition: getRunnableDefinition(id) || null,
     };

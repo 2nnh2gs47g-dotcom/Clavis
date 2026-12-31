@@ -1,3 +1,4 @@
+import { snapshotRecords } from "../connectors/contract.js";
 import { daysBetween } from "../seed/demoData.js";
 import type {
   ApprovalDraft,
@@ -6,7 +7,7 @@ import type {
   Role,
 } from "../types.js";
 import { LIVE_WORKFLOWS, runDetector, type DetectorResult } from "../workflows/detectors.js";
-import { catalogById, CITATION_RULE, type CatalogWorkflow } from "./catalog.js";
+import { catalogById, CITATION_RULE, WORKFLOW_CATALOG, type CatalogWorkflow } from "./catalog.js";
 
 export interface WorkflowInput {
   as_of: string;
@@ -27,23 +28,7 @@ function money(n: number): string {
 }
 
 function collectIds(snapshot: ConnectorSnapshot): Set<string> {
-  const ids = new Set<string>();
-  for (const row of [
-    ...snapshot.invoices,
-    ...snapshot.bills,
-    ...snapshot.opportunities,
-    ...snapshot.cases,
-    ...snapshot.accounts,
-    ...snapshot.payments,
-    ...snapshot.credit_memos,
-    ...snapshot.crm_users,
-    ...snapshot.contacts,
-    ...snapshot.vendors,
-    ...snapshot.customers,
-  ]) {
-    ids.add(row.id);
-  }
-  return ids;
+  return new Set(snapshotRecords(snapshot).map((row) => row.id));
 }
 
 export function assertCitations(snapshot: ConnectorSnapshot, findings: FindingDraft[]): void {
@@ -61,19 +46,7 @@ export function assertCitations(snapshot: ConnectorSnapshot, findings: FindingDr
 }
 
 function recordsScanned(snapshot: ConnectorSnapshot): number {
-  return (
-    snapshot.invoices.length +
-    snapshot.bills.length +
-    snapshot.opportunities.length +
-    snapshot.cases.length +
-    snapshot.accounts.length +
-    snapshot.payments.length +
-    snapshot.credit_memos.length +
-    snapshot.crm_users.length +
-    snapshot.contacts.length +
-    snapshot.vendors.length +
-    snapshot.customers.length
-  );
+  return snapshotRecords(snapshot).length;
 }
 
 function finding(
@@ -343,21 +316,325 @@ function executeLibraryRule(item: CatalogWorkflow, snapshot: ConnectorSnapshot, 
         ),
       );
     }
-  } else {
-    const openInvoices = snapshot.invoices.filter((i) => i.status === "open" && i.balance > 0);
-    if (openInvoices.length) {
+  } else if (name === "Work-order backlog vs promised ship date") {
+    for (const wo of snapshot.work_orders) {
+      if (wo.status !== "open") continue;
+      const late = daysBetween(wo.promised_ship, asOf);
+      if (late < variant) continue;
       findings.push(
         finding(
           item.id,
-          `${item.name} · open AR scan`,
-          `${openInvoices.length} open invoices scanned for ${item.name}`,
-          openInvoices.map((i) => i.id),
-          openInvoices.reduce((s, i) => s + i.balance, 0),
-          "low",
-          { scanned: openInvoices.length },
+          `Late work order · ${wo.sku}`,
+          `${wo.sku} at ${wo.plant} is ${late}d past promised ship ${wo.promised_ship}`,
+          [wo.id],
+          null,
+          late > 7 ? "high" : "medium",
+          { plant: wo.plant, sku: wo.sku, days_late: late, line: wo.line },
         ),
       );
     }
+  } else if (name === "Standard cost variance by plant") {
+    const threshold = 0.08 + variant * 0.01;
+    for (const row of snapshot.cost_variances) {
+      if (row.standard_cost <= 0) continue;
+      const variance = (row.actual_cost - row.standard_cost) / row.standard_cost;
+      if (variance < threshold) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Cost variance · ${row.plant}`,
+          `${row.sku} at ${row.plant} actual ${money(row.actual_cost)} vs standard ${money(row.standard_cost)}`,
+          [row.id],
+          row.actual_cost - row.standard_cost,
+          "medium",
+          { plant: row.plant, sku: row.sku, variance, threshold },
+        ),
+      );
+    }
+  } else if (name === "Scrap rate spike by line") {
+    const threshold = 0.04 + variant * 0.005;
+    for (const row of snapshot.scrap_events) {
+      if (row.produced_qty <= 0) continue;
+      const rate = row.scrap_qty / row.produced_qty;
+      if (rate < threshold) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Scrap spike · ${row.line}`,
+          `${row.line} scrap rate ${(rate * 100).toFixed(1)}% exceeds ${(threshold * 100).toFixed(1)}%`,
+          [row.id],
+          null,
+          "high",
+          { line: row.line, scrap_rate: rate, threshold },
+        ),
+      );
+    }
+  } else if (name === "OEM rebate accrual vs shipments") {
+    for (const row of snapshot.shipments) {
+      const expected = Math.round(row.shipped_value * 0.05);
+      const gap = Math.abs(row.rebate_accrued - expected);
+      if (gap < variant * 50) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Rebate gap · ${row.customer}`,
+          `${row.customer} rebate accrued ${money(row.rebate_accrued)} vs expected ${money(expected)} on shipment ${row.sku}`,
+          [row.id],
+          gap,
+          "medium",
+          { customer: row.customer, accrued: row.rebate_accrued, expected, gap },
+        ),
+      );
+    }
+  } else if (name === "Shop-floor account sharing review") {
+    for (const row of snapshot.shop_accounts) {
+      if (!row.shared) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Shared shop-floor account · ${row.display_name}`,
+          `${row.display_name} is a shared shop-floor login`,
+          [row.id],
+          null,
+          "high",
+          { account: row.display_name, last_login: row.last_login },
+        ),
+      );
+    }
+  } else if (name === "Food cost variance by location") {
+    const threshold = 1.5 + variant * 0.4;
+    for (const row of snapshot.toast_locations) {
+      const gap = row.food_cost_pct - row.target_food_cost_pct;
+      if (gap < threshold) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Food cost variance · ${row.name}`,
+          `${row.name} food cost ${row.food_cost_pct}% vs target ${row.target_food_cost_pct}%`,
+          [row.id],
+          Math.round(row.sales * (gap / 100)),
+          "medium",
+          { location: row.name, food_cost_pct: row.food_cost_pct, target: row.target_food_cost_pct, gap },
+        ),
+      );
+    }
+  } else if (name === "Third-party delivery fee leakage") {
+    for (const row of snapshot.delivery_fees) {
+      const leak = row.billed_fee - row.contracted_fee;
+      if (leak < variant * 20) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Delivery fee leakage · ${row.location}`,
+          `${row.platform} billed ${money(row.billed_fee)} vs contracted ${money(row.contracted_fee)} at ${row.location}`,
+          [row.id],
+          leak,
+          "medium",
+          { location: row.location, platform: row.platform, leak },
+        ),
+      );
+    }
+  } else if (name === "Labor vs sales by daypart") {
+    const threshold = 0.16 + variant * 0.01;
+    for (const row of snapshot.labor_dayparts) {
+      const pay = snapshot.paycom_labor.find((p) => p.location === row.location && p.daypart === row.daypart);
+      if (!pay || row.sales <= 0) continue;
+      const ratio = pay.wage_cost / row.sales;
+      if (ratio < threshold) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Labor vs sales · ${row.location} ${row.daypart}`,
+          `${row.location} ${row.daypart} labor ${money(pay.wage_cost)} is ${(ratio * 100).toFixed(1)}% of sales ${money(row.sales)}`,
+          [row.id, pay.id],
+          pay.wage_cost,
+          "medium",
+          { location: row.location, daypart: row.daypart, labor_ratio: ratio, threshold },
+        ),
+      );
+    }
+  } else if (name === "Catering pipeline aging") {
+    const idle = 10 + variant * 4;
+    for (const row of snapshot.catering_orders) {
+      if (row.status !== "open") continue;
+      const stalled = daysBetween(row.last_activity, asOf);
+      if (stalled < idle) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Aging catering order · ${row.customer}`,
+          `${row.customer} catering ${money(row.amount)} idle ${stalled}d at ${row.location}`,
+          [row.id],
+          row.amount,
+          "medium",
+          { customer: row.customer, stalled_days: stalled, location: row.location },
+        ),
+      );
+    }
+  } else if (name === "POS admin privilege review") {
+    for (const row of snapshot.pos_admins) {
+      if (row.privilege !== "POS Admin") continue;
+      findings.push(
+        finding(
+          item.id,
+          `POS admin · ${row.display_name}`,
+          `${row.display_name} holds POS Admin at ${row.location}`,
+          [row.id],
+          null,
+          "high",
+          { user: row.display_name, location: row.location, last_login: row.last_login },
+        ),
+      );
+    }
+  } else if (name === "Fill-rate misses on A items") {
+    const floor = 0.95 - variant * 0.005;
+    for (const row of snapshot.fill_rates) {
+      if (row.abc_class !== "A" || row.fill_rate >= floor) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Fill-rate miss · ${row.sku}`,
+          `${row.sku} fill rate ${(row.fill_rate * 100).toFixed(1)}% at ${row.warehouse}`,
+          [row.id],
+          null,
+          "high",
+          { sku: row.sku, warehouse: row.warehouse, fill_rate: row.fill_rate, floor },
+        ),
+      );
+    }
+  } else if (name === "Freight recovery vs billed accessorials") {
+    for (const row of snapshot.qbe_freight) {
+      const gap = row.billed_accessorial - row.recovered;
+      if (gap < variant * 25) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Unrecovered freight · ${row.carrier}`,
+          `${row.carrier} billed ${money(row.billed_accessorial)} accessorials, recovered ${money(row.recovered)}`,
+          [row.id],
+          gap,
+          "medium",
+          { carrier: row.carrier, billed: row.billed_accessorial, recovered: row.recovered, invoice_ref: row.invoice_ref },
+        ),
+      );
+    }
+  } else if (name === "Lost quote reasons by warehouse") {
+    for (const row of snapshot.quotes) {
+      if (!row.lost_reason) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Lost quote · ${row.warehouse}`,
+          `${row.warehouse} lost ${money(row.amount)} quote: ${row.lost_reason}`,
+          [row.id],
+          row.amount,
+          "low",
+          { warehouse: row.warehouse, reason: row.lost_reason },
+        ),
+      );
+    }
+  } else if (name === "Slow-moving SKU cash trap") {
+    const idle = 60 + variant * 10;
+    for (const row of snapshot.inventory) {
+      if (row.days_idle < idle) continue;
+      const cash = row.on_hand * row.unit_cost;
+      findings.push(
+        finding(
+          item.id,
+          `Slow SKU · ${row.sku}`,
+          `${row.sku} idle ${row.days_idle}d with ${money(cash)} on hand at ${row.warehouse}`,
+          [row.id],
+          cash,
+          "medium",
+          { sku: row.sku, days_idle: row.days_idle, cash, warehouse: row.warehouse },
+        ),
+      );
+    }
+  } else if (name === "Warehouse scanner account review") {
+    const stale = 30 + variant * 5;
+    for (const row of snapshot.scanner_accounts) {
+      if (!row.active || !row.last_used) continue;
+      const ago = daysBetween(row.last_used, asOf);
+      if (ago < stale) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Stale scanner account · ${row.display_name}`,
+          `${row.display_name} at ${row.warehouse} last used ${ago}d ago`,
+          [row.id],
+          null,
+          "medium",
+          { account: row.display_name, warehouse: row.warehouse, days_idle: ago },
+        ),
+      );
+    }
+  } else if (name === "Dormant admin accounts") {
+    const idle = 45 + variant * 5;
+    for (const row of snapshot.identity_users) {
+      if (!row.admin || !row.active || !row.last_login) continue;
+      const ago = daysBetween(row.last_login, asOf);
+      if (ago < idle) continue;
+      findings.push(
+        finding(
+          item.id,
+          `Dormant admin · ${row.display_name}`,
+          `${row.display_name} admin last login ${ago}d ago`,
+          [row.id],
+          null,
+          "high",
+          { user: row.display_name, days_idle: ago, groups: row.groups },
+        ),
+      );
+    }
+  } else if (name === "MFA gap on finance roles") {
+    for (const row of snapshot.identity_users) {
+      if (!row.finance_role || row.mfa_enabled || !row.active) continue;
+      findings.push(
+        finding(
+          item.id,
+          `MFA gap · ${row.display_name}`,
+          `${row.display_name} has a finance role without MFA`,
+          [row.id],
+          null,
+          "high",
+          { user: row.display_name, mailbox: row.mailbox },
+        ),
+      );
+    }
+  } else if (name === "Shared mailbox with payment rights") {
+    for (const row of snapshot.mailboxes) {
+      if (!row.shared || !row.payment_rights) continue;
+      const messages = snapshot.email_messages.filter((m) => m.mailbox_id === row.id);
+      findings.push(
+        finding(
+          item.id,
+          `Shared mailbox with payment rights · ${row.address}`,
+          `${row.address} is shared and can initiate payments (${row.members.join(", ")})`,
+          [row.id, ...messages.map((m) => m.id)],
+          null,
+          "high",
+          { mailbox: row.address, members: row.members, messages: messages.map((m) => m.id) },
+        ),
+      );
+    }
+  } else if (name === "Integration error budget burn") {
+    for (const row of snapshot.adp_errors) {
+      if (row.error_count <= row.budget + variant - 1) continue;
+      const related = snapshot.adp_payroll_runs.filter((run) => run.status === "exception").map((run) => run.id);
+      findings.push(
+        finding(
+          item.id,
+          `Error budget burn · ${row.job_name}`,
+          `${row.job_name} recorded ${row.error_count} errors vs budget ${row.budget}`,
+          [row.id, ...related],
+          null,
+          "high",
+          { job: row.job_name, error_count: row.error_count, budget: row.budget },
+        ),
+      );
+    }
+  } else {
+    throw new Error(`No execution rule for library job ${item.id} (${name})`);
   }
 
   const approvals = maybeDraft(
@@ -411,10 +688,7 @@ export function listRunnableDefinitions(): RunnableDefinition[] {
 }
 
 function WORKFLOW_CATALOG_IDS(): string[] {
-  return [
-    ...LIVE_WORKFLOWS.map((w) => w.key),
-    ...Array.from({ length: 372 }, (_, i) => `lib-${String(i + 1).padStart(3, "0")}`),
-  ];
+  return WORKFLOW_CATALOG.map((item) => item.id);
 }
 
 export function runRunnableWorkflow(id: string, snapshot: ConnectorSnapshot): DetectorResult {
