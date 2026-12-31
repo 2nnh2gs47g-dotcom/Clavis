@@ -183,6 +183,13 @@ CREATE INDEX IF NOT EXISTS idx_brief_deliveries_tenant ON brief_deliveries (tena
 CREATE INDEX IF NOT EXISTS idx_workspace_secrets_tenant ON workspace_secrets (tenant_id);
 `;
 
+export const PHASE3_SQL = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+`;
+
 export const AUDIT_APPEND_ONLY_SQLITE = `
 CREATE TRIGGER IF NOT EXISTS audit_events_no_update
 BEFORE UPDATE ON audit_events

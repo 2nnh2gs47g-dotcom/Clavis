@@ -1,11 +1,16 @@
 import { getDb } from "./db/client.js";
 import { decryptSecret, encryptSecret, hashPassword, newId, nowIso, verifyPassword } from "./crypto.js";
 import { config } from "./config.js";
-import { DEMO_COMPANY, DEMO_PASSWORD, DEMO_USERS, demoSnapshot, emptySnapshotExtras } from "./seed/demoData.js";
+import { DEMO_PASSWORD, DEMO_USERS, emptySnapshot, isDemoProfile } from "./seed/demoData.js";
+import { DEMO_WORKSPACES, profileSnapshot, workspaceById } from "./seed/profiles.js";
+import { clearDemoOperationalData, seedDemoReadyState } from "./seed/readyState.js";
+import { applyCollections } from "./connectors/contract.js";
+import { readDemoCollections } from "./connectors/demo.js";
 import { LIVE_WORKFLOWS } from "./workflows/detectors.js";
-import { catalogById, needsConnectorLabel, WORKFLOW_CATALOG } from "./library/catalog.js";
+import { catalogById, CONNECTOR_NAMES, WORKFLOW_CATALOG } from "./library/catalog.js";
 import { runRunnableWorkflow } from "./library/engine.js";
-import type { ConnectorId } from "./types.js";
+import type { ConnectorId, DemoProfileId } from "./types.js";
+import { DEMO_CONNECTOR_IDS } from "./types.js";
 import {
   fetchQboInvoicesAndBills,
   fetchSfdcOpportunitiesAndCases,
@@ -81,8 +86,8 @@ export async function loadAuthUser(sessionId: string | undefined): Promise<AuthU
     session.tenant_id,
   ]);
   if (!user) return null;
-  const tenant = await db.get<{ name: string; is_demo: number; demo_as_of: string | null }>(
-    `SELECT name, is_demo, demo_as_of FROM tenants WHERE id = ?`,
+  const tenant = await db.get<{ name: string; is_demo: number; demo_as_of: string | null; demo_profile: string | null }>(
+    `SELECT name, is_demo, demo_as_of, demo_profile FROM tenants WHERE id = ?`,
     [user.tenant_id],
   );
   if (!tenant) return null;
@@ -95,6 +100,7 @@ export async function loadAuthUser(sessionId: string | undefined): Promise<AuthU
     tenant_name: tenant.name,
     is_demo: Boolean(tenant.is_demo),
     demo_as_of: tenant.demo_as_of,
+    demo_profile: tenant.demo_profile,
   };
 }
 
@@ -114,7 +120,7 @@ export async function signup(input: {
   const tenantId = newId("ten");
   const userId = newId("usr");
   const created = nowIso();
-  await db.run(`INSERT INTO tenants (id, name, is_demo, demo_as_of, created_at) VALUES (?, ?, 0, NULL, ?)`, [
+  await db.run(`INSERT INTO tenants (id, name, is_demo, demo_as_of, demo_profile, created_at) VALUES (?, ?, 0, NULL, NULL, ?)`, [
     tenantId,
     input.company.trim() || "Workspace",
     created,
@@ -136,6 +142,7 @@ export async function signup(input: {
       tenant_name: input.company,
       is_demo: false,
       demo_as_of: null,
+      demo_profile: null,
     },
     action: "signup",
     entityType: "user",
@@ -156,8 +163,8 @@ export async function signin(emailRaw: string, password: string): Promise<User> 
 }
 
 async function loadAuthUserFromUser(user: User): Promise<AuthUser> {
-  const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null }>(
-    `SELECT name, is_demo, demo_as_of FROM tenants WHERE id = ?`,
+  const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null; demo_profile: string | null }>(
+    `SELECT name, is_demo, demo_as_of, demo_profile FROM tenants WHERE id = ?`,
     [user.tenant_id],
   );
   return {
@@ -169,17 +176,25 @@ async function loadAuthUserFromUser(user: User): Promise<AuthUser> {
     tenant_name: tenant?.name || "",
     is_demo: Boolean(tenant?.is_demo),
     demo_as_of: tenant?.demo_as_of ?? null,
+    demo_profile: tenant?.demo_profile ?? null,
   };
 }
 
-export async function startDemoWorkspace(): Promise<{ user: User; sessionId: string }> {
+export function listDemoWorkspaces() {
+  return DEMO_WORKSPACES;
+}
+
+export async function startDemoWorkspace(profileRaw?: string): Promise<{ user: User; sessionId: string }> {
+  const profile: DemoProfileId = isDemoProfile(profileRaw) ? profileRaw : "field-services";
+  const template = workspaceById(profile)!;
   const db = getDb();
   const tenantId = newId("ten");
   const created = nowIso();
-  await db.run(`INSERT INTO tenants (id, name, is_demo, demo_as_of, created_at) VALUES (?, ?, 1, ?, ?)`, [
+  await db.run(`INSERT INTO tenants (id, name, is_demo, demo_as_of, demo_profile, created_at) VALUES (?, ?, 1, ?, ?, ?)`, [
     tenantId,
-    DEMO_COMPANY,
+    template.name,
     config.demoAsOf,
+    profile,
     created,
   ]);
   const passwordHash = hashPassword(DEMO_PASSWORD);
@@ -199,15 +214,32 @@ export async function startDemoWorkspace(): Promise<{ user: User; sessionId: str
   const user = operator!;
   const sessionId = await createSession(user);
   const auth = await loadAuthUserFromUser(user);
+  await seedDemoReadyState(auth, profile);
   await audit({
     tenantId,
     actor: auth,
     action: "login",
     entityType: "demo_workspace",
     entityId: tenantId,
-    detail: { mode: "instant_demo" },
+    detail: { mode: "instant_demo", profile },
   });
   return { user, sessionId };
+}
+
+export async function resetDemoWorkspace(actor: AuthUser): Promise<void> {
+  if (!actor.is_demo) throw new HttpError(403, "Reset is available in Demo Mode only");
+  const profile: DemoProfileId = isDemoProfile(actor.demo_profile) ? actor.demo_profile : "field-services";
+  await clearDemoOperationalData(actor.tenant_id);
+  await attachDemoConnections(actor.tenant_id);
+  await seedDemoReadyState(actor, profile);
+  await audit({
+    tenantId: actor.tenant_id,
+    actor,
+    action: "demo_workspace_reset",
+    entityType: "demo_workspace",
+    entityId: actor.tenant_id,
+    detail: { profile },
+  });
 }
 
 export async function switchDemoRole(actor: AuthUser, role: Role, currentSessionId: string): Promise<{ user: User; sessionId: string }> {
@@ -230,7 +262,7 @@ export async function switchDemoRole(actor: AuthUser, role: Role, currentSession
 
 async function seedTenantWorkflows(tenantId: string): Promise<void> {
   const created = nowIso();
-  for (const wf of WORKFLOW_CATALOG.filter((item) => item.status === "RUNNABLE")) {
+  for (const wf of WORKFLOW_CATALOG) {
     await getDb().run(
       `INSERT INTO workflows (id, tenant_id, key, name, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
       [newId("wf"), tenantId, wf.id, wf.name, "RUNNABLE", created],
@@ -251,7 +283,7 @@ export async function ensureBriefSchedule(tenantId: string): Promise<void> {
 
 export async function attachDemoConnections(tenantId: string): Promise<void> {
   const now = nowIso();
-  for (const provider of ["quickbooks", "salesforce"] as const) {
+  for (const provider of DEMO_CONNECTOR_IDS) {
     const existing = await getDb().get(`SELECT id FROM connections WHERE tenant_id = ? AND provider = ?`, [
       tenantId,
       provider,
@@ -341,29 +373,38 @@ async function getConnection(tenantId: string, provider: string) {
 
 export async function loadSnapshot(actor: AuthUser): Promise<ConnectorSnapshot> {
   const asOf = actor.demo_as_of || new Date().toISOString().slice(0, 10);
+  const profile: DemoProfileId = isDemoProfile(actor.demo_profile) ? actor.demo_profile : "field-services";
   const qbo = await getConnection(actor.tenant_id, "quickbooks");
   const sfdc = await getConnection(actor.tenant_id, "salesforce");
-  const demo = demoSnapshot(asOf);
+  const demo = profileSnapshot(profile, asOf);
+  const connected = await connectedProviders(actor.tenant_id);
+
+  const fillDemo = (snapshot: ConnectorSnapshot, provider: ConnectorId) => {
+    if (!connected.has(provider) && !actor.is_demo) return;
+    const read = readDemoCollections(provider, profile, asOf);
+    applyCollections(snapshot, read.collections);
+  };
 
   if ((!qbo || qbo.mode === "sandbox_demo") && (!sfdc || sfdc.mode === "sandbox_demo")) {
     if (actor.is_demo || qbo?.mode === "sandbox_demo" || sfdc?.mode === "sandbox_demo") {
-      return demo;
+      const snapshot = emptySnapshot(asOf);
+      for (const provider of DEMO_CONNECTOR_IDS) fillDemo(snapshot, provider);
+      if (actor.is_demo) return demo;
+      return snapshot;
     }
   }
 
-  const snapshot: ConnectorSnapshot = {
-    as_of: asOf,
-    invoices: [],
-    bills: [],
-    opportunities: [],
-    cases: [],
-    accounts: [],
-    ...emptySnapshotExtras(),
-  };
+  const snapshot: ConnectorSnapshot = emptySnapshot(asOf);
 
   if (!qbo || qbo.mode === "sandbox_demo") {
-    snapshot.invoices = demo.invoices;
-    snapshot.bills = demo.bills;
+    if (connected.has("quickbooks") || actor.is_demo) {
+      snapshot.invoices = demo.invoices;
+      snapshot.bills = demo.bills;
+      snapshot.payments = demo.payments;
+      snapshot.credit_memos = demo.credit_memos;
+      snapshot.vendors = demo.vendors;
+      snapshot.customers = demo.customers;
+    }
   } else if (qbo.access_token_enc && qbo.realm_id) {
     let token = decryptSecret(qbo.access_token_enc);
     if (qbo.token_expires_at && Date.parse(qbo.token_expires_at) < Date.now() + 60000 && qbo.refresh_token_enc) {
@@ -384,9 +425,13 @@ export async function loadSnapshot(actor: AuthUser): Promise<ConnectorSnapshot> 
   }
 
   if (!sfdc || sfdc.mode === "sandbox_demo") {
-    snapshot.opportunities = demo.opportunities;
-    snapshot.cases = demo.cases;
-    snapshot.accounts = demo.accounts;
+    if (connected.has("salesforce") || actor.is_demo) {
+      snapshot.opportunities = demo.opportunities;
+      snapshot.cases = demo.cases;
+      snapshot.accounts = demo.accounts;
+      snapshot.crm_users = demo.crm_users;
+      snapshot.contacts = demo.contacts;
+    }
   } else if (sfdc.access_token_enc) {
     let token = decryptSecret(sfdc.access_token_enc);
     const meta = sfdc.metadata_json ? (JSON.parse(sfdc.metadata_json) as { instance_url?: string }) : {};
@@ -404,6 +449,11 @@ export async function loadSnapshot(actor: AuthUser): Promise<ConnectorSnapshot> 
       snapshot.opportunities = mapSfdcOpps(live.opportunities);
       snapshot.cases = mapSfdcCases(live.cases);
     }
+  }
+
+  for (const provider of DEMO_CONNECTOR_IDS) {
+    if (provider === "quickbooks" || provider === "salesforce") continue;
+    fillDemo(snapshot, provider);
   }
 
   return snapshot;
@@ -474,11 +524,24 @@ export async function connectedProviders(tenantId: string): Promise<Set<string>>
 }
 
 export function missingConnectors(required: ConnectorId[], connected: Set<string>): ConnectorId[] {
-  return required.filter((c) => {
-    if (c === "quickbooks" || c === "salesforce") return !connected.has(c);
-    return true;
-  });
+  return required.filter((c) => !connected.has(c));
 }
+
+export function connectorRunSource(
+  required: ConnectorId[],
+  connections: Array<{ provider: string; mode: string; status: string }>,
+): "live" | "demo" | "mixed" {
+  const modes = required.map((provider) => {
+    const row = connections.find((c) => c.provider === provider && c.status === "connected");
+    if (row?.mode === "live_oauth") return "live";
+    return "demo";
+  });
+  if (modes.every((m) => m === "live")) return "live";
+  if (modes.every((m) => m === "demo")) return "demo";
+  return "mixed";
+}
+
+export { CONNECTOR_NAMES };
 
 export async function runWorkflows(actor: AuthUser, keys: string[]) {
   if (actor.role === "Viewer") throw new HttpError(403, "Viewers cannot run workflows");
@@ -489,13 +552,10 @@ export async function runWorkflows(actor: AuthUser, keys: string[]) {
     const item = catalogById(key);
     const live = LIVE_WORKFLOWS.find((w) => w.key === key);
     if (!item && !live) throw new HttpError(404, `Unknown workflow ${key}`);
-    if (item?.status === "NEEDS_CONNECTOR") {
-      throw new HttpError(409, `${item.name} is not runnable. ${needsConnectorLabel(item.required_connectors)}.`);
-    }
     const required = item?.required_connectors || [];
     const missing = missingConnectors(required, connected);
     if (missing.length) {
-      throw new HttpError(409, `${item?.name || key} needs ${needsConnectorLabel(missing).replace(/^Needs /, "")} connected.`);
+      throw new HttpError(409, `${item?.name || key} needs ${missing.map((c) => CONNECTOR_NAMES[c]).join(" + ")} connected.`);
     }
     const name = item?.name || live!.name;
     const runId = newId("run");
@@ -506,6 +566,11 @@ export async function runWorkflows(actor: AuthUser, keys: string[]) {
       [runId, actor.tenant_id, key, "running", actor.id, null, created, null],
     );
     const result = runRunnableWorkflow(key, snapshot);
+    await getDb().run(`DELETE FROM findings WHERE tenant_id = ? AND workflow_key = ?`, [actor.tenant_id, key]);
+    await getDb().run(
+      `DELETE FROM approval_items WHERE tenant_id = ? AND workflow_key = ? AND status IN ('DRAFT_STAGED', 'PENDING_APPROVAL')`,
+      [actor.tenant_id, key],
+    );
     for (const finding of result.findings) {
       const findingId = newId("fnd");
       await getDb().run(

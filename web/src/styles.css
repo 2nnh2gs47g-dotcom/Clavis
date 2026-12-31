@@ -217,6 +217,14 @@ th {
   text-transform: uppercase;
   letter-spacing: 0.12em;
 }
+.grid.picker { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: 24px; }
+.picker-card {
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+.picker-card h3 { margin-top: 8px; }
+.picker-card p { margin: 0 0 8px; }
 
 @media (max-width: 860px) {
   .grid.metrics { grid-template-columns: 1fr 1fr; }

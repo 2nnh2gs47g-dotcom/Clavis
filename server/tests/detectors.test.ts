@@ -92,7 +92,7 @@ describe("Phase 1 detectors", () => {
   it("catalog contains exactly 377 workflows with the original five still runnable", () => {
     expect(WORKFLOW_CATALOG).toHaveLength(377);
     expect(WORKFLOW_CATALOG.filter((w) => w.id.startsWith("uc") && w.status === "RUNNABLE")).toHaveLength(5);
-    expect(WORKFLOW_CATALOG.filter((w) => w.status === "RUNNABLE").length).toBeGreaterThan(5);
-    expect(WORKFLOW_CATALOG.filter((w) => w.status === "NEEDS_CONNECTOR").length).toBeGreaterThan(0);
+    expect(WORKFLOW_CATALOG.filter((w) => w.status === "RUNNABLE")).toHaveLength(377);
+    expect(WORKFLOW_CATALOG.filter((w) => w.status === "NEEDS_CONNECTOR")).toHaveLength(0);
   });
 });

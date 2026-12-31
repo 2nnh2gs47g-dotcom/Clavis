@@ -31,13 +31,22 @@ export default function App() {
 function Landing({ onUser }: { onUser: (u: User) => void }) {
   const nav = useNavigate();
   const [error, setError] = useState("");
-  async function demo() {
+  const [busy, setBusy] = useState("");
+  const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string; industry: string; summary: string; systems: string[] }>>([]);
+  useEffect(() => {
+    api.demoWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => setWorkspaces([]));
+  }, []);
+  async function demo(profile: string) {
+    setBusy(profile);
+    setError("");
     try {
-      const res = await api.demo();
+      const res = await api.demo(profile);
       onUser(res.user);
       nav("/app");
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy("");
     }
   }
   return (
@@ -61,15 +70,36 @@ function Landing({ onUser }: { onUser: (u: User) => void }) {
         <p>Pick the job. Run it live. Approve every write.</p>
         <p>Clavis drafts. Your team decides.</p>
         <div className="row" style={{ marginTop: 24 }}>
-          <button className="btn" onClick={demo}>Open instant demo workspace</button>
+          <button className="btn" disabled={!!busy} onClick={() => demo("field-services")}>Open instant demo workspace</button>
           <Link className="btn secondary" to="/signup">Start with your company</Link>
         </div>
         {error && <div className="error">{error}</div>}
       </section>
+      <div className="wrap">
+        <div className="section-title"><h2>Demo-ready workspaces</h2><span>One click. Synthetic data. Role switcher included.</span></div>
+        <div className="grid picker">
+          {workspaces.map((ws, idx) => (
+            <button
+              key={ws.id}
+              className={`block picker-card ${["ink", "vermilion", "yellow", "amber", ""][idx % 5]}`}
+              disabled={!!busy}
+              onClick={() => demo(ws.id)}
+            >
+              <div className="metric-label">{ws.industry}</div>
+              <h3>{ws.name}</h3>
+              <p>{ws.summary}</p>
+              <div className="muted">{ws.systems.join(" · ")}</div>
+              <div className="row" style={{ marginTop: 12 }}>
+                <span className="btn secondary">{busy === ws.id ? "Opening…" : "Open workspace"}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="wrap grid metrics">
-        <div className="block ink"><div className="metric-label">Read first</div><div className="metric-value">QBO + SFDC</div></div>
+        <div className="block ink"><div className="metric-label">Read first</div><div className="metric-value">Demo + live</div></div>
         <div className="block vermilion"><div className="metric-label">Writes</div><div className="metric-value">Second person</div></div>
-        <div className="block yellow"><div className="metric-label">Runnable jobs</div><div className="metric-value">QBO + SFDC</div></div>
+        <div className="block yellow"><div className="metric-label">Runnable jobs</div><div className="metric-value">377 demo</div></div>
         <div className="block amber"><div className="metric-label">Library</div><div className="metric-value">377</div></div>
       </div>
       <div className="footer-note">Clavis drafts. Your team decides.</div>
@@ -144,6 +174,11 @@ function Workspace({ user, onUser }: { user: User; onUser: (u: User | null) => v
     const res = await api.switchRole(role);
     onUser(res.user);
   }
+  async function resetDemo() {
+    await api.resetDemo();
+    nav("/app");
+    window.location.reload();
+  }
   return (
     <>
       <header className="topbar">
@@ -178,6 +213,7 @@ function Workspace({ user, onUser }: { user: User; onUser: (u: User | null) => v
               {roleLabel(role)}
             </button>
           ))}
+          <button className="btn dark" onClick={resetDemo}>Reset demo workspace</button>
         </div>
       )}
       <Routes>
@@ -258,7 +294,7 @@ function Connectors() {
         {data.live.map((c: any) => (
           <div className="block" key={c.provider}>
             <div className="metric-label">{c.name}</div>
-            <h3>{c.connection ? c.connection.mode.replace("_", " ") : "Not connected"}</h3>
+            <h3>{c.connection ? (c.connection.mode === "sandbox_demo" ? "Demo data" : c.connection.mode.replace("_", " ")) : "Not connected"}</h3>
             <p>OAuth2 authorize, callback, and token refresh are wired. Live keys are optional for the demo dataset.</p>
             <div className="row">
               {c.oauth ? (
@@ -273,12 +309,16 @@ function Connectors() {
       <div className="row" style={{ margin: "16px 0" }}>
         <button className="btn" onClick={attachDemo}>Use Sandbox Demo Connector</button>
       </div>
-      <div className="section-title"><h2>Design-partner pilots</h2></div>
+      <div className="section-title"><h2>Demo adapters</h2></div>
+      <p>These systems run on synthetic demo data. Live connections are a design-partner pilot and are not built in this release.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-        {data.pilots.map((p: any) => (
+        {(data.demo_adapters || data.pilots).map((p: any) => (
           <div className="block yellow" key={p.provider}>
             <h3>{p.name}</h3>
-            <span className="badge">{p.label}</span>
+            <div className="row">
+              <span className="badge">{p.connection ? "Demo data" : p.label || "Demo data"}</span>
+              <span className="badge amber">{p.live_label || "Design-partner pilot"}</span>
+            </div>
           </div>
         ))}
       </div>
@@ -288,12 +328,16 @@ function Connectors() {
 
 function Workflows({ user }: { user: User }) {
   const [live, setLive] = useState<any[]>([]);
+  const [heading, setHeading] = useState("Demo workflows");
+  const [runAllLabel, setRunAllLabel] = useState("Run all · Weekly Executive Brief");
   const [findings, setFindings] = useState<any[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   async function refresh() {
     const [w, f] = await Promise.all([api.workflows(), api.findings()]);
-    setLive(w.live);
+    setLive(w.items || w.live);
+    setHeading(w.heading || "Demo workflows");
+    setRunAllLabel(w.run_all_label || "Run all · Weekly Executive Brief");
     setFindings(f.findings);
   }
   useEffect(() => { refresh().catch((e) => setError(e.message)); }, [user.id]);
@@ -313,16 +357,16 @@ function Workflows({ user }: { user: User }) {
   return (
     <div className="wrap">
       <div className="section-title">
-        <h2>Live workflows</h2>
+        <h2>{heading}</h2>
         <button className="btn" disabled={!!busy || user.role === "Viewer"} onClick={() => run()}>
-          {busy === "all" ? "Running brief…" : "Run all 5 · Weekly Executive Brief"}
+          {busy === "all" ? "Running brief…" : runAllLabel}
         </button>
       </div>
       {error && <div className="error">{error}</div>}
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         {live.map((w) => (
           <div className="block" key={w.key}>
-            <span className="badge live">LIVE</span>
+            <span className={`badge ${w.status === "LIVE" ? "live" : "amber"}`}>{w.status_label || (w.status === "LIVE" ? "Live" : "Demo data")}</span>
             <h3>{w.name}</h3>
             <p>{w.systems} · {w.mode}</p>
             <button className="btn secondary" disabled={!!busy || user.role === "Viewer"} onClick={() => run(w.key)}>
@@ -383,7 +427,7 @@ function Library({ user }: { user: User }) {
         <h2>Workflow library · {data.total}</h2>
         <span>{data.runnable} runnable · {data.needs_connector} need a connector</span>
       </div>
-      <p>Runnable jobs execute against QuickBooks Online and Salesforce records. Every finding cites its source records. Writes still go to the approval queue.</p>
+      <p>Every library job has a defined input, structured findings, and a citation rule. Labels show the systems used and whether the run uses live QuickBooks Online or Salesforce connectors, or demo data. Writes still go to the approval queue.</p>
       <div className="row" style={{ marginBottom: 16 }}>
         <input placeholder="Search workflows" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={industry} onChange={(e) => setIndustry(e.target.value)}>
@@ -393,7 +437,6 @@ function Library({ user }: { user: User }) {
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All statuses</option>
           <option value="RUNNABLE">Runnable</option>
-          <option value="NEEDS_CONNECTOR">Needs connector</option>
         </select>
       </div>
       {error && <div className="error">{error}</div>}
@@ -408,7 +451,7 @@ function Library({ user }: { user: User }) {
               <td>{item.mode}</td>
               <td>
                 <span className={`badge ${item.runnable ? "live" : "amber"}`}>
-                  {item.runnable ? "Runnable" : item.availability_label}
+                  {item.availability_label}
                 </span>
               </td>
               <td>

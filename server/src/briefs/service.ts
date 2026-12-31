@@ -1,7 +1,7 @@
 import { getDb } from "../db/client.js";
 import { decryptSecret, encryptSecret, newId, nowIso } from "../crypto.js";
 import { audit, dashboardMetrics, ensureBriefSchedule, HttpError, listFindings, runWorkflows } from "../services.js";
-import { LIVE_WORKFLOWS } from "../workflows/detectors.js";
+import { flagshipKeysFor } from "../library/flagship.js";
 import type { AuthUser } from "../types.js";
 import { deliveryAdapters, smtpConfigured, smtpStatus } from "./channels.js";
 
@@ -140,7 +140,7 @@ export async function updateBriefSettings(
 async function composeBrief(actor: AuthUser, kind: "scheduled" | "test") {
   const runs = await runWorkflows(
     actor,
-    LIVE_WORKFLOWS.map((w) => w.key),
+    flagshipKeysFor(actor),
   );
   const metrics = await dashboardMetrics(actor);
   const findings = await listFindings(actor.tenant_id);
@@ -317,8 +317,8 @@ export async function runDueBriefs(now = new Date()): Promise<number> {
           role: AuthUser["role"];
         }>(`SELECT id, tenant_id, email, name, role FROM users WHERE tenant_id = ? LIMIT 1`, [schedule.tenant_id]);
     if (!fallback) continue;
-    const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null }>(
-      `SELECT name, is_demo, demo_as_of FROM tenants WHERE id = ?`,
+    const tenant = await getDb().get<{ name: string; is_demo: number; demo_as_of: string | null; demo_profile: string | null }>(
+      `SELECT name, is_demo, demo_as_of, demo_profile FROM tenants WHERE id = ?`,
       [schedule.tenant_id],
     );
     const actor: AuthUser = {
@@ -330,6 +330,7 @@ export async function runDueBriefs(now = new Date()): Promise<number> {
       tenant_name: tenant?.name || "",
       is_demo: Boolean(tenant?.is_demo),
       demo_as_of: tenant?.demo_as_of ?? null,
+      demo_profile: tenant?.demo_profile ?? null,
     };
     await generateAndDeliverBrief(actor, "scheduled");
     ran += 1;

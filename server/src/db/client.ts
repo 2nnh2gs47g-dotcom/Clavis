@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import pg from "pg";
 import { config, sqlitePath } from "../config.js";
-import { AUDIT_APPEND_ONLY_PG, AUDIT_APPEND_ONLY_SQLITE, PHASE2_SQL, SCHEMA_SQL } from "./schema.js";
+import { AUDIT_APPEND_ONLY_PG, AUDIT_APPEND_ONLY_SQLITE, PHASE2_SQL, PHASE3_SQL, SCHEMA_SQL } from "./schema.js";
 import { nowIso } from "../crypto.js";
 
 export type SqlValue = string | number | null;
@@ -76,6 +76,8 @@ export async function initDb(options?: { sqliteFile?: string; databaseUrl?: stri
     client = new PostgresClient(pool);
     await client.exec(SCHEMA_SQL);
     await client.exec(PHASE2_SQL);
+    await client.exec(PHASE3_SQL);
+    await ensureDemoProfileColumn(client);
     await client.exec(AUDIT_APPEND_ONLY_PG);
   } else {
     const file = options?.sqliteFile ?? sqlitePath();
@@ -85,11 +87,25 @@ export async function initDb(options?: { sqliteFile?: string; databaseUrl?: stri
     client = new SqliteClient(db);
     await client.exec(SCHEMA_SQL);
     await client.exec(PHASE2_SQL);
+    await client.exec(PHASE3_SQL);
+    await ensureDemoProfileColumn(client);
     await client.exec(AUDIT_APPEND_ONLY_SQLITE);
   }
   await recordMigration(client, "phase1_schema");
   await recordMigration(client, "phase2_briefs_billing");
+  await recordMigration(client, "phase3_demo_adapters");
   return client;
+}
+
+async function ensureDemoProfileColumn(db: DbClient): Promise<void> {
+  if (db.dialect === "sqlite") {
+    const cols = await db.all<{ name: string }>(`PRAGMA table_info(tenants)`);
+    if (!cols.some((col) => col.name === "demo_profile")) {
+      await db.exec(`ALTER TABLE tenants ADD COLUMN demo_profile TEXT`);
+    }
+    return;
+  }
+  await db.exec(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS demo_profile TEXT`);
 }
 
 async function recordMigration(db: DbClient, id: string): Promise<void> {

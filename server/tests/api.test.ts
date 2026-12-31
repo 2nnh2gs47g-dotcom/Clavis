@@ -131,12 +131,14 @@ describe("API integration", () => {
     const stolenId = aApprovals.json().items[0].id;
 
     const b = await demoSession(app);
+    const aFindings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie: a.cookie } });
+    const aIds = new Set(aFindings.json().findings.map((f: { id: string }) => f.id));
     const bFindings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie: b.cookie } });
     const bRuns = await app.inject({ method: "GET", url: "/api/runs", headers: { cookie: b.cookie } });
     const bApprovals = await app.inject({ method: "GET", url: "/api/approvals", headers: { cookie: b.cookie } });
-    expect(bFindings.json().findings).toHaveLength(0);
-    expect(bRuns.json().runs).toHaveLength(0);
-    expect(bApprovals.json().items).toHaveLength(0);
+    expect(bFindings.json().findings.every((f: { id: string }) => !aIds.has(f.id))).toBe(true);
+    expect(bRuns.json().runs.every((r: { id: string }) => r.id !== stolenId)).toBe(true);
+    expect(bApprovals.json().items.every((item: { id: string }) => item.id !== stolenId)).toBe(true);
 
     const switched = await switchRole(app, b.cookie, "Controller");
     const steal = await app.inject({
@@ -153,9 +155,54 @@ describe("API integration", () => {
     const app = await makeApp();
     const demo = await demoSession(app);
     const cons = await app.inject({ method: "GET", url: "/api/connections", headers: { cookie: demo.cookie } });
-    expect(cons.json().pilots.every((p: { label: string }) => p.label === "Read-only design-partner pilot")).toBe(true);
+    expect(cons.json().demo_adapters.every((p: { label: string; live_label: string }) => p.label === "Demo data" && p.live_label === "Design-partner pilot")).toBe(true);
     const lib = await app.inject({ method: "GET", url: "/api/library", headers: { cookie: demo.cookie } });
     expect(lib.json().total).toBe(377);
+    expect(lib.json().runnable).toBe(377);
+    await app.close();
+  });
+
+  it("replaces findings when the same workflow is run again", async () => {
+    const app = await makeApp();
+    const started = await app.inject({
+      method: "POST",
+      url: "/api/demo/start",
+      payload: { profile: "restaurants" },
+    });
+    const cookie = cookieFrom(started);
+    await app.inject({ method: "POST", url: "/api/workflows/lib-006/run", headers: { cookie } });
+    await app.inject({ method: "POST", url: "/api/workflows/lib-006/run", headers: { cookie } });
+    const findings = await app.inject({ method: "GET", url: "/api/findings", headers: { cookie } });
+    const food = findings.json().findings.filter((f: { workflow_key: string; title: string }) => f.workflow_key === "lib-006");
+    const titles = food.map((f: { title: string }) => f.title);
+    expect(food.length).toBeGreaterThan(0);
+    expect(new Set(titles).size).toBe(titles.length);
+    await app.close();
+  });
+
+  it("features industry flagship workflows and labels demo runs as demo data", async () => {
+    const app = await makeApp();
+    const restaurant = await app.inject({ method: "POST", url: "/api/demo/start", payload: { profile: "restaurants" } });
+    const restaurantCookie = cookieFrom(restaurant);
+    const restaurantWf = await app.inject({ method: "GET", url: "/api/workflows", headers: { cookie: restaurantCookie } });
+    expect(restaurantWf.json().heading).toBe("Demo workflows");
+    expect(restaurantWf.json().items.every((w: { status: string; status_label: string }) => w.status === "DEMO" && w.status_label === "Demo data")).toBe(true);
+    const restaurantNames = restaurantWf.json().items.map((w: { name: string }) => w.name).join(" | ");
+    expect(restaurantNames).toContain("Food cost variance");
+    expect(restaurantNames).toContain("Third-party delivery fee leakage");
+    expect(restaurantNames).toContain("Duplicate Vendor Bill");
+    expect(restaurantNames).not.toContain("Renewal & Collections Risk Brief");
+
+    const manufacturing = await app.inject({ method: "POST", url: "/api/demo/start", payload: { profile: "manufacturing" } });
+    const manufacturingWf = await app.inject({
+      method: "GET",
+      url: "/api/workflows",
+      headers: { cookie: cookieFrom(manufacturing) },
+    });
+    const manufacturingNames = manufacturingWf.json().items.map((w: { name: string }) => w.name).join(" | ");
+    expect(manufacturingNames).toContain("Work-order backlog");
+    expect(manufacturingNames).toContain("Freight recovery");
+    expect(manufacturingNames).not.toContain("Renewal & Collections Risk Brief");
     await app.close();
   });
 });
